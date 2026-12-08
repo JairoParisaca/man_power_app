@@ -1,22 +1,29 @@
 # KAIS · Bienestar Laboral
 
 App móvil (Flutter, iOS y Android) de autoservicio para empleados de KAIS:
-jornada y checado de asistencia, historial de asistencias, vacaciones
-(saldo y solicitudes) y perfil. Modo claro y oscuro, y la fuente del sistema
+jornada del día, asistencias (tramos y marcaciones), vacaciones (saldo,
+solicitudes, edición, reprogramación y anulación) y perfil. Modo claro y oscuro, y la fuente del sistema
 operativo (San Francisco en iOS, Roboto en Android).
 
-> Por ahora funciona con **datos mock**. La capa de datos está preparada para
-> cambiar a endpoints reales sin tocar las pantallas (ver
-> [Conectar la API](#conectar-la-api)).
+> Consume la **API móvil de empleados de ManPower** (11 endpoints, ver
+> [API y `.env`](#api-y-env)).
 
 Publicado por **jairo.fpl**.
 
 ## Ejecutar
 
+Copia `.env.example` a `.env` (no se versiona) y ajusta la URL:
+
+```
+API_BASE_URL=https://servidor-de-la-empresa/api
+```
+
 ```powershell
 flutter pub get
-flutter run
+flutter run --dart-define-from-file=.env
 ```
+
+Sin `--dart-define-from-file` la app no conoce la URL de la API y falla al iniciar sesión.
 
 Verificación:
 
@@ -24,8 +31,6 @@ Verificación:
 flutter analyze
 flutter test
 ```
-
-Usuario de prueba: cualquier usuario y una contraseña de 4 caracteres o más.
 
 ## Convención de nombres
 
@@ -50,23 +55,25 @@ lib/
 ├── main.dart                  Arranque (SharedPreferences + ProviderScope)
 ├── app/                       Composición de la app
 │   ├── app.dart               MaterialApp, temas, idioma, escala de texto
+│   ├── bootstrap.dart         Overrides de arranque (preferencias y .env)
 │   ├── router/                Rutas, pestañas (app_destinations) y guardas de sesión
 │   └── shell/                 Barra inferior translúcida + botón "+"
 ├── core/                      Infraestructura genérica (inglés)
-│   ├── config/                AppConfig (mock/API, URL base) y AppInfo
+│   ├── config/                AppConfig (lee el .env) y AppInfo
+│   ├── network/               ApiClient (Bearer, errores), transporte HTTP
 │   ├── theme/                 Tokens de diseño, ThemeData, modo de tema
 │   │   └── tokens/            Paleta, espaciado, radios y animación
 │   ├── widgets/               Componentes del sistema de diseño
 │   ├── extensions/            context.colors, context.text, context.kais…
-│   ├── utils/                 Formatos de fecha/hora en español
-│   ├── storage/               Preferencias locales
+│   ├── utils/                 Formatos, BusinessClock (America/La_Paz), JSON
+│   ├── storage/               Preferencias y token (almacenamiento seguro)
 │   └── errors/                AppException
-├── shared/                    Negocio compartido entre módulos (Empleado, header)
+├── shared/                    Compartido entre módulos (header, estilos de estado)
 └── features/                  Módulos de negocio (español)
-    ├── auth/                  Login y sesión
+    ├── auth/                  Login, sesión (/auth/me) y logout
     ├── inicio/                Resumen: jornada de hoy, vacaciones y asistencias
-    ├── asistencias/           Historial y checado de jornada
-    ├── vacaciones/            Saldo, solicitudes y solicitud (bottom sheet)
+    ├── asistencias/           Resumen, jornadas por tramos y marcaciones
+    ├── vacaciones/            Saldo, solicitudes, detalle, editar/reprogramar/anular
     └── perfil/                Perfil, apariencia, recordatorios y cuenta
 ```
 
@@ -74,8 +81,8 @@ Cada módulo tiene tres capas:
 
 - `domain/` — modelos y contrato del repositorio (`abstract interface class`).
   No depende de Flutter UI ni de la fuente de datos.
-- `data/` — implementaciones del repositorio (`Mock…Repository` hoy,
-  `Api…Repository` mañana).
+- `data/` — `Api…Repository`: llama a la API con `ApiClient` y convierte el
+  JSON en modelos.
 - `presentation/` — providers/controladores de Riverpod, páginas y widgets.
 
 ### Sistema de diseño
@@ -118,24 +125,39 @@ actualizar".
 
 1. Crea `lib/features/<modulo>/{domain,data,presentation}`.
 2. En `domain/` define los modelos y `abstract interface class <Modulo>Repository`.
-3. En `data/` crea `Mock<Modulo>Repository`.
-4. En `presentation/` crea el provider del repositorio (con el mismo patrón
-   `useMockData` que los demás), los controladores y la página.
-5. Si va en la barra inferior, agrega una entrada a
+3. En `data/` crea `Api<Modulo>Repository` usando `apiClientProvider`.
+4. Agrega sus rutas al backend falso de pruebas
+   (`test/support/fake_api_backend.dart`).
+5. En `presentation/` crea el provider del repositorio, los controladores y
+   la página.
+6. Si va en la barra inferior, agrega una entrada a
    `lib/app/router/app_destinations.dart` (el router y la barra se generan
    solos). Si no, agrega su `GoRoute` en `app_router.dart` y la ruta en
    `app_routes.dart`.
 
-## Conectar la API
+## API y `.env`
 
-1. Crea `Api<Modulo>Repository implements <Modulo>Repository` en `data/`
-   (p. ej. con `dio` o `http`, usando `AppConfig.apiBaseUrl`).
-2. En el provider del repositorio, reemplaza `apiNoImplementada(...)` por la
-   nueva clase (están marcados con `TODO(api)`).
-3. Ejecuta con:
+| Endpoint | Uso en la app |
+|---|---|
+| `POST /auth/login` · `GET /auth/me` · `POST /auth/logout` | Login, restaurar sesión y salir |
+| `GET /mis-asistencias` | Inicio (últimos 14 días) y Asistencias (mes en curso) |
+| `GET /mis-asistencias/marcaciones` | Marcaciones de hoy y pestaña "Marcaciones" (paginada) |
+| `GET /vacaciones/mi-cuenta` | Saldo, periodos y movimientos |
+| `GET /vacaciones/mis-solicitudes` | Lista y detalle de solicitudes |
+| `POST /vacaciones/solicitudes` | Solicitar (bottom sheet) |
+| `PATCH /vacaciones/mis-solicitudes/:id` | Editar una pendiente |
+| `POST …/:id/anular` · `POST …/:id/reprogramar` | Anular / reprogramar |
 
-```powershell
-flutter run --dart-define=USE_MOCK_DATA=false --dart-define=API_BASE_URL=https://api.ejemplo.com
-```
-
-Las pantallas y controladores no cambian.
+- **Sesión:** el `accessToken` se guarda en Keychain/Keystore
+  (`flutter_secure_storage`). Al abrir la app se valida con `/auth/me`. Un
+  401 en cualquier petición cierra la sesión y vuelve al login.
+- **Zona horaria:** todo se muestra en `America/La_Paz` (`BusinessClock`),
+  sin importar la zona del teléfono.
+- **Permisos:** los botones de solicitar, editar, reprogramar y anular solo
+  aparecen con el permiso `vacaciones.personales.*` correspondiente y si la
+  vacación no ha iniciado. El servidor tiene la última palabra.
+- **Errores:** los mensajes de la API (`message`, `fieldErrors`) se muestran
+  tal cual. Un error de red nunca se muestra como lista vacía o saldo cero.
+- **Pruebas:** `test/support/fake_api_backend.dart` implementa el mismo
+  contrato en memoria; solo lo usan las pruebas, la app siempre llama a la
+  API real.

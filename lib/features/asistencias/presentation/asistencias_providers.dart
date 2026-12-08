@@ -1,50 +1,79 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/config/app_config.dart';
-import '../data/mock_asistencias_repository.dart';
+import '../../../core/network/network_providers.dart';
+import '../../../core/utils/business_clock.dart';
+import '../data/api_asistencias_repository.dart';
 import '../domain/asistencia.dart';
 import '../domain/asistencias_repository.dart';
 
-final asistenciasRepositoryProvider = Provider<AsistenciasRepository>((ref) {
-  if (ref.watch(appConfigProvider).useMockData) {
-    return MockAsistenciasRepository();
-  }
-  apiNoImplementada(
-    'AsistenciasRepository',
-  ); // TODO(api): return ApiAsistenciasRepository(...)
-});
-
-final historialAsistenciasProvider = FutureProvider<List<RegistroAsistencia>>(
-  (ref) => ref.watch(asistenciasRepositoryProvider).obtenerHistorial(),
+final asistenciasRepositoryProvider = Provider<AsistenciasRepository>(
+  (ref) => ApiAsistenciasRepository(ref.watch(apiClientProvider)),
 );
 
-final resumenAsistenciasProvider = FutureProvider<ResumenAsistencias>(
-  (ref) => ref.watch(asistenciasRepositoryProvider).obtenerResumenMensual(),
+/// Reporte de cualquier periodo (se cachea por periodo).
+final reporteAsistenciasProvider =
+    FutureProvider.family<ReporteAsistencias, PeriodoAsistencia>(
+      (ref, periodo) =>
+          ref.watch(asistenciasRepositoryProvider).obtenerReporte(periodo),
+    );
+
+/// Periodo de la pantalla Asistencias: mes en curso hasta hoy.
+final periodoMesActualProvider = Provider<PeriodoAsistencia>(
+  (ref) => PeriodoAsistencia.mesHasta(BusinessClock.today()),
 );
 
-/// Controla la jornada de hoy y el botón de checado.
-class JornadaHoyController extends AsyncNotifier<JornadaHoy> {
-  AsistenciasRepository get _repo => ref.read(asistenciasRepositoryProvider);
+/// Periodo de Inicio: últimos 14 días (incluye hoy y las recientes aunque
+/// el mes recién empiece).
+final periodoRecienteProvider = Provider<PeriodoAsistencia>(
+  (ref) => PeriodoAsistencia.ultimosDias(BusinessClock.today(), 14),
+);
+
+@immutable
+class ConsultaMarcaciones {
+  const ConsultaMarcaciones(this.periodo, this.page);
+
+  final PeriodoAsistencia periodo;
+  final int page;
 
   @override
-  Future<JornadaHoy> build() => _repo.obtenerJornadaHoy();
+  bool operator ==(Object other) =>
+      other is ConsultaMarcaciones &&
+      other.periodo == periodo &&
+      other.page == page;
 
-  /// Registra la siguiente marca con la hora actual; si la jornada ya está
-  /// completa, la reinicia (comportamiento de la demo).
-  Future<void> checar({TimeOfDay? hora}) async {
-    final actual = state.value;
-    if (actual == null) return;
-    final siguiente = actual.siguienteMarca;
-    state = await AsyncValue.guard(
-      () => siguiente == null
-          ? _repo.reiniciarJornada()
-          : _repo.registrarMarca(siguiente, hora ?? TimeOfDay.now()),
-    );
-  }
+  @override
+  int get hashCode => Object.hash(periodo, page);
 }
 
-final jornadaHoyProvider =
-    AsyncNotifierProvider<JornadaHoyController, JornadaHoy>(
-      JornadaHoyController.new,
+final marcacionesProvider =
+    FutureProvider.family<PaginaMarcaciones, ConsultaMarcaciones>(
+      (ref, q) => ref
+          .watch(asistenciasRepositoryProvider)
+          .obtenerMarcaciones(q.periodo, page: q.page),
     );
+
+/// Marcaciones de hoy (para Inicio y Perfil).
+final marcacionesHoyProvider = FutureProvider<PaginaMarcaciones>((ref) {
+  final hoy = BusinessClock.today();
+  return ref.watch(
+    marcacionesProvider(ConsultaMarcaciones(PeriodoAsistencia(hoy, hoy), 1))
+        .future,
+  );
+});
+
+/// Jornada de hoy dentro del reporte reciente (`null` si aún no figura).
+final jornadaHoyProvider = FutureProvider<DiaAsistencia?>((ref) async {
+  final reporte = await ref.watch(
+    reporteAsistenciasProvider(ref.watch(periodoRecienteProvider)).future,
+  );
+  return reporte.dia(BusinessClock.today());
+});
+
+/// Invalida todas las consultas de asistencia (pull-to-refresh).
+void refrescarAsistencias(WidgetRef ref) {
+  ref.invalidate(reporteAsistenciasProvider);
+  ref.invalidate(marcacionesProvider);
+  ref.invalidate(marcacionesHoyProvider);
+  ref.invalidate(jornadaHoyProvider);
+}

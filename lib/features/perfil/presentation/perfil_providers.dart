@@ -1,18 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/config/app_config.dart';
-import '../data/mock_perfil_repository.dart';
+import '../../../core/storage/preferences.dart';
+import '../data/local_perfil_repository.dart';
 import '../domain/perfil_repository.dart';
 import '../domain/recordatorios.dart';
 
-final perfilRepositoryProvider = Provider<PerfilRepository>((ref) {
-  if (ref.watch(appConfigProvider).useMockData) {
-    return MockPerfilRepository();
-  }
-  apiNoImplementada(
-    'PerfilRepository',
-  ); // TODO(api): return ApiPerfilRepository(...)
-});
+final perfilRepositoryProvider = Provider<PerfilRepository>(
+  (ref) => LocalPerfilRepository(ref.watch(sharedPreferencesProvider)),
+);
 
 class RecordatoriosController extends AsyncNotifier<Recordatorios> {
   PerfilRepository get _repo => ref.read(perfilRepositoryProvider);

@@ -26,7 +26,14 @@ class StatusLabel extends StatelessWidget {
       children: [
         Icon(icon, size: iconSize, color: color),
         const SizedBox(width: AppSpacing.xs),
-        Text(label, style: context.text.labelMedium?.copyWith(color: color)),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.text.labelMedium?.copyWith(color: color),
+          ),
+        ),
       ],
     );
   }

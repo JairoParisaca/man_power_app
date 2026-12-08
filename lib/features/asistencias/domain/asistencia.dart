@@ -1,79 +1,428 @@
 import 'package:flutter/material.dart';
 
-/// Tipos de marca de una jornada partida, en orden.
-enum TipoMarca {
-  entradaManana('Ent. mañ', 'entrada mañana'),
-  salidaAlmuerzo('Sal. alm', 'salida almuerzo'),
-  entradaTarde('Ent. tar', 'entrada tarde'),
-  salidaTarde('Sal. tar', 'salida tarde');
+import '../../../core/utils/business_clock.dart';
+import '../../../core/utils/json_reader.dart';
+import '../../../shared/domain/tono_estado.dart';
 
-  const TipoMarca(this.abreviatura, this.descripcion);
+export '../../../shared/domain/tono_estado.dart';
 
-  /// Etiqueta corta para la tira de 4 marcas.
-  final String abreviatura;
+/// Rango de fechas consultado (`fechaInicio` / `fechaFin`, máximo 62 días y
+/// sin fechas futuras).
+@immutable
+class PeriodoAsistencia {
+  const PeriodoAsistencia(this.inicio, this.fin);
 
-  /// Texto para acciones: "Checar entrada mañana".
-  final String descripcion;
+  /// Del día 1 del mes de [dia] hasta [dia].
+  factory PeriodoAsistencia.mesHasta(DateTime dia) =>
+      PeriodoAsistencia(DateTime(dia.year, dia.month), DateUtils.dateOnly(dia));
+
+  /// Últimos [dias] días hasta [dia], ambos incluidos.
+  factory PeriodoAsistencia.ultimosDias(DateTime dia, int dias) =>
+      PeriodoAsistencia(
+        DateUtils.dateOnly(dia).subtract(Duration(days: dias - 1)),
+        DateUtils.dateOnly(dia),
+      );
+
+  final DateTime inicio;
+  final DateTime fin;
+
+  Map<String, String> toQuery() => {
+    'fechaInicio': BusinessClock.formatDate(inicio),
+    'fechaFin': BusinessClock.formatDate(fin),
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is PeriodoAsistencia && other.inicio == inicio && other.fin == fin;
+
+  @override
+  int get hashCode => Object.hash(inicio, fin);
 }
 
-enum EstadoAsistencia { aTiempo, retardo, falta }
+/// Estado de una jornada (`dias[].estado`).
+enum EstadoAsistencia {
+  pendiente('PENDIENTE', 'Pendiente', TonoEstado.neutro),
+  enCurso('EN_CURSO', 'En curso', TonoEstado.informativo),
+  completa('COMPLETA', 'A tiempo', TonoEstado.positivo),
+  conAtraso('CON_ATRASO', 'Retardo', TonoEstado.negativo),
+  salidaAnticipada(
+    'SALIDA_ANTICIPADA',
+    'Salida anticipada',
+    TonoEstado.negativo,
+  ),
+  conIncidencias('CON_INCIDENCIAS', 'Con incidencias', TonoEstado.advertencia),
+  marcacionIncompleta(
+    'MARCACION_INCOMPLETA',
+    'Marcación incompleta',
+    TonoEstado.advertencia,
+  ),
+  ausencia('AUSENCIA', 'Ausencia', TonoEstado.negativo),
+  vacacion('VACACION', 'Vacación', TonoEstado.informativo),
+  feriado('FERIADO', 'Feriado', TonoEstado.neutro),
+  diaLibre('DIA_LIBRE', 'Día libre', TonoEstado.neutro),
+  sinHorario('SIN_HORARIO', 'Sin horario', TonoEstado.neutro),
+  regularizada('REGULARIZADA', 'Regularizada', TonoEstado.positivo),
+  excepcionJustificada(
+    'EXCEPCION_JUSTIFICADA',
+    'Justificada',
+    TonoEstado.informativo,
+  ),
+  excepcionConMarcacion(
+    'EXCEPCION_CON_MARCACION',
+    'Excepción con marcación',
+    TonoEstado.informativo,
+  ),
+  parcialmenteJustificada(
+    'PARCIALMENTE_JUSTIFICADA',
+    'Parcialmente justificada',
+    TonoEstado.advertencia,
+  ),
 
-/// Registro de asistencia de un día (4 marcas).
+  /// Sin cálculo diario: NO es una ausencia.
+  sinCalcular('SIN_CALCULAR', 'Sin calcular', TonoEstado.neutro),
+  fueraVinculacion('FUERA_VINCULACION', 'Fuera de vínculo', TonoEstado.neutro),
+
+  /// Valor que la app aún no conoce (se muestra tal cual llega).
+  desconocido('', 'Desconocido', TonoEstado.neutro);
+
+  const EstadoAsistencia(this.codigo, this.etiqueta, this.tono);
+
+  final String codigo;
+  final String etiqueta;
+  final TonoEstado tono;
+
+  static EstadoAsistencia fromCodigo(String codigo) =>
+      values.firstWhere((e) => e.codigo == codigo, orElse: () => desconocido);
+}
+
+/// Estado de un tramo (`detalleTramos[].estado`).
+enum EstadoTramo {
+  completo('COMPLETO', 'Completo', TonoEstado.positivo),
+  conAtraso('CON_ATRASO', 'Con atraso', TonoEstado.negativo),
+  salidaAnticipada(
+    'SALIDA_ANTICIPADA',
+    'Salida anticipada',
+    TonoEstado.negativo,
+  ),
+  conIncidencias('CON_INCIDENCIAS', 'Con incidencias', TonoEstado.advertencia),
+  incompleto('INCOMPLETO', 'Incompleto', TonoEstado.advertencia),
+  ausencia('AUSENCIA', 'Ausencia', TonoEstado.negativo),
+  desconocido('', 'Desconocido', TonoEstado.neutro);
+
+  const EstadoTramo(this.codigo, this.etiqueta, this.tono);
+
+  final String codigo;
+  final String etiqueta;
+  final TonoEstado tono;
+
+  static EstadoTramo fromCodigo(String codigo) =>
+      values.firstWhere((e) => e.codigo == codigo, orElse: () => desconocido);
+}
+
+/// Tramo de una jornada (`detalleTramos[]`), p. ej. "Mañana" 08:00–12:00.
 @immutable
-class RegistroAsistencia {
-  const RegistroAsistencia({
-    required this.fecha,
-    required this.marcas,
+class TramoJornada {
+  const TramoJornada({
+    required this.numero,
+    required this.nombre,
+    required this.inicioEsperado,
+    required this.finEsperado,
+    required this.minutosEsperados,
+    required this.minutosTrabajados,
+    required this.minutosAtraso,
+    required this.minutosSalidaAnticipada,
     required this.estado,
-    this.marcasConRetardo = const {},
+    this.entradaRegistrada,
+    this.salidaRegistrada,
   });
 
-  final DateTime fecha;
+  factory TramoJornada.fromJson(Map<String, dynamic> j) => TramoJornada(
+    numero: j.integer('numeroTramo'),
+    nombre: j.str('nombreTramo'),
+    inicioEsperado: BusinessClock.parseTime(j.str('horaInicioEsperada')),
+    finEsperado: BusinessClock.parseTime(j.str('horaFinEsperada')),
+    entradaRegistrada: BusinessClock.parseTimeOrNull(
+      j.strOrNull('entradaRegistrada'),
+    ),
+    salidaRegistrada: BusinessClock.parseTimeOrNull(
+      j.strOrNull('salidaRegistrada'),
+    ),
+    minutosEsperados: j.integer('minutosEsperados'),
+    minutosTrabajados: j.integer('minutosTrabajados'),
+    minutosAtraso: j.integer('minutosAtraso'),
+    minutosSalidaAnticipada: j.integer('minutosSalidaAnticipada'),
+    estado: EstadoTramo.fromCodigo(j.str('estado')),
+  );
 
-  /// Hora por cada [TipoMarca]; `null` si aún no se registró.
-  final Map<TipoMarca, TimeOfDay?> marcas;
-  final EstadoAsistencia estado;
+  final int numero;
+  final String nombre;
+  final TimeOfDay inicioEsperado;
+  final TimeOfDay finEsperado;
 
-  /// Marcas que provocaron el retardo (se resaltan en color de error).
-  final Set<TipoMarca> marcasConRetardo;
-
-  TimeOfDay? marca(TipoMarca tipo) => marcas[tipo];
+  /// Horas locales registradas; `null` si falta la marca.
+  final TimeOfDay? entradaRegistrada;
+  final TimeOfDay? salidaRegistrada;
+  final int minutosEsperados;
+  final int minutosTrabajados;
+  final int minutosAtraso;
+  final int minutosSalidaAnticipada;
+  final EstadoTramo estado;
 }
 
-/// Totales del mes para el resumen.
+/// Jornada de un día (`dias[]`).
+@immutable
+class DiaAsistencia {
+  const DiaAsistencia({
+    required this.fecha,
+    required this.estado,
+    required this.estadoCodigo,
+    this.horarioNombre,
+    this.entradaEsperada,
+    this.salidaEsperada,
+    this.entradaRegistrada,
+    this.salidaRegistrada,
+    this.minutosExigibles,
+    this.minutosTrabajados,
+    this.minutosAtraso,
+    this.minutosSalidaAnticipada,
+    this.minutosJustificados,
+    this.cantidadMarcaciones,
+    this.tramos = const [],
+    this.observaciones = const [],
+  });
+
+  factory DiaAsistencia.fromJson(Map<String, dynamic> j) => DiaAsistencia(
+    fecha: BusinessClock.parseDate(j.str('fecha')),
+    estado: EstadoAsistencia.fromCodigo(j.str('estado')),
+    estadoCodigo: j.str('estado'),
+    horarioNombre: j.strOrNull('horarioNombre'),
+    entradaEsperada: BusinessClock.parseTimeOrNull(
+      j.strOrNull('entradaEsperada'),
+    ),
+    salidaEsperada: BusinessClock.parseTimeOrNull(
+      j.strOrNull('salidaEsperada'),
+    ),
+    entradaRegistrada: BusinessClock.fromInstantOrNull(
+      j.strOrNull('entradaRegistrada'),
+    ),
+    salidaRegistrada: BusinessClock.fromInstantOrNull(
+      j.strOrNull('salidaRegistrada'),
+    ),
+    minutosExigibles: j.intOrNull('minutosExigibles'),
+    minutosTrabajados: j.intOrNull('minutosTrabajados'),
+    minutosAtraso: j.intOrNull('minutosAtraso'),
+    minutosSalidaAnticipada: j.intOrNull('minutosSalidaAnticipada'),
+    minutosJustificados: j.intOrNull('minutosJustificados'),
+    cantidadMarcaciones: j.intOrNull('cantidadMarcaciones'),
+    tramos: j.objects('detalleTramos').map(TramoJornada.fromJson).toList(),
+    observaciones: j.strings('observaciones'),
+  );
+
+  final DateTime fecha;
+  final EstadoAsistencia estado;
+
+  /// Código original (para estados que la app no conoce).
+  final String estadoCodigo;
+  final String? horarioNombre;
+  final TimeOfDay? entradaEsperada;
+  final TimeOfDay? salidaEsperada;
+
+  /// Entrada y salida generales, ya en hora de Bolivia.
+  final DateTime? entradaRegistrada;
+  final DateTime? salidaRegistrada;
+  final int? minutosExigibles;
+  final int? minutosTrabajados;
+  final int? minutosAtraso;
+  final int? minutosSalidaAnticipada;
+  final int? minutosJustificados;
+  final int? cantidadMarcaciones;
+  final List<TramoJornada> tramos;
+  final List<String> observaciones;
+
+  String get etiquetaEstado =>
+      estado == EstadoAsistencia.desconocido ? estadoCodigo : estado.etiqueta;
+}
+
+/// Totales del periodo (`resumen`). Los conteos `null` no se convierten en 0.
 @immutable
 class ResumenAsistencias {
   const ResumenAsistencias({
-    required this.mes,
-    required this.aTiempo,
-    required this.retardos,
-    required this.faltas,
+    required this.empleadoId,
+    required this.nombre,
+    required this.apellido,
+    required this.ci,
+    required this.diasExigibles,
+    required this.diasSinMarcacion,
+    required this.diasMarcacionIncompleta,
+    required this.diasConAtraso,
+    required this.cantidadAtrasos,
+    required this.minutosAtraso,
+    required this.minutosTrabajados,
+    required this.diasSinCalcular,
+    required this.diasSinHorario,
+    required this.diasEnCurso,
+    required this.diasNoLaborables,
+    this.promedioMinutosDiarios,
   });
 
-  final DateTime mes;
-  final int aTiempo;
-  final int retardos;
-  final int faltas;
+  factory ResumenAsistencias.fromJson(Map<String, dynamic> j) =>
+      ResumenAsistencias(
+        empleadoId: j.integer('empleadoId'),
+        nombre: j.str('nombre'),
+        apellido: j.str('apellido'),
+        ci: j.str('ci'),
+        diasExigibles: j.integer('diasExigibles'),
+        diasSinMarcacion: j.integer('diasSinMarcacion'),
+        diasMarcacionIncompleta: j.integer('diasMarcacionIncompleta'),
+        diasConAtraso: j.integer('diasConAtraso'),
+        cantidadAtrasos: j.integer('cantidadAtrasos'),
+        minutosAtraso: j.integer('minutosAtraso'),
+        minutosTrabajados: j.integer('minutosTrabajados'),
+        diasSinCalcular: j.integer('diasSinCalcular'),
+        diasSinHorario: j.integer('diasSinHorario'),
+        diasEnCurso: j.integer('diasEnCurso'),
+        diasNoLaborables: j.integer('diasNoLaborables'),
+        promedioMinutosDiarios: j.numberOrNull('promedioMinutosDiarios'),
+      );
+
+  final int empleadoId;
+  final String nombre;
+  final String apellido;
+  final String ci;
+  final int diasExigibles;
+  final int diasSinMarcacion;
+  final int diasMarcacionIncompleta;
+  final int diasConAtraso;
+  final int cantidadAtrasos;
+  final int minutosAtraso;
+  final int minutosTrabajados;
+  final int diasSinCalcular;
+  final int diasSinHorario;
+  final int diasEnCurso;
+  final int diasNoLaborables;
+
+  /// `null` si faltan cálculos, horarios o días exigibles.
+  final double? promedioMinutosDiarios;
 }
 
-/// Estado de la jornada de hoy.
+/// Empleado de la consulta (`empleado`).
 @immutable
-class JornadaHoy {
-  const JornadaHoy({required this.fecha, this.marcas = const {}});
+class EmpleadoAsistencia {
+  const EmpleadoAsistencia({
+    required this.id,
+    required this.nombre,
+    required this.apellido,
+    required this.ci,
+  });
 
-  final DateTime fecha;
-  final Map<TipoMarca, TimeOfDay> marcas;
+  factory EmpleadoAsistencia.fromJson(Map<String, dynamic> j) =>
+      EmpleadoAsistencia(
+        id: j.integer('id'),
+        nombre: j.str('nombre'),
+        apellido: j.str('apellido'),
+        ci: j.str('ci'),
+      );
 
-  /// Siguiente marca pendiente, o `null` si la jornada está completa.
-  TipoMarca? get siguienteMarca {
-    for (final t in TipoMarca.values) {
-      if (!marcas.containsKey(t)) return t;
+  final int id;
+  final String nombre;
+  final String apellido;
+  final String ci;
+}
+
+/// Respuesta completa de `GET /mis-asistencias`.
+@immutable
+class ReporteAsistencias {
+  const ReporteAsistencias({
+    required this.periodo,
+    required this.diasPeriodo,
+    required this.empleado,
+    required this.resumen,
+    required this.dias,
+    required this.controlAsistencia,
+    required this.dispositivoVinculado,
+  });
+
+  factory ReporteAsistencias.fromJson(Map<String, dynamic> j) =>
+      ReporteAsistencias(
+        periodo: PeriodoAsistencia(
+          BusinessClock.parseDate(j.str('fechaInicio')),
+          BusinessClock.parseDate(j.str('fechaFin')),
+        ),
+        diasPeriodo: j.integer('diasPeriodo'),
+        empleado: EmpleadoAsistencia.fromJson(
+          j['empleado'] as Map<String, dynamic>,
+        ),
+        resumen: ResumenAsistencias.fromJson(
+          j['resumen'] as Map<String, dynamic>,
+        ),
+        dias: j.objects('dias').map(DiaAsistencia.fromJson).toList(),
+        controlAsistencia: j.boolean('controlAsistencia', fallback: true),
+        dispositivoVinculado: j.boolean('dispositivoVinculado', fallback: true),
+      );
+
+  final PeriodoAsistencia periodo;
+  final int diasPeriodo;
+  final EmpleadoAsistencia empleado;
+  final ResumenAsistencias resumen;
+
+  /// Orden cronológico ascendente (como llega de la API).
+  final List<DiaAsistencia> dias;
+  final bool controlAsistencia;
+  final bool dispositivoVinculado;
+
+  /// Días del más reciente al más antiguo.
+  List<DiaAsistencia> get diasRecientes => dias.reversed.toList();
+
+  DiaAsistencia? dia(DateTime fecha) {
+    for (final d in dias) {
+      if (DateUtils.isSameDay(d.fecha, fecha)) return d;
     }
     return null;
   }
+}
 
-  bool get completada => siguienteMarca == null;
+/// Marca cruda del biométrico (`data[]` de marcaciones).
+@immutable
+class Marcacion {
+  const Marcacion({required this.fecha, this.dispositivo});
 
-  JornadaHoy conMarca(TipoMarca tipo, TimeOfDay hora) =>
-      JornadaHoy(fecha: fecha, marcas: {...marcas, tipo: hora});
+  factory Marcacion.fromJson(Map<String, dynamic> j) => Marcacion(
+    fecha: BusinessClock.fromInstant(j.str('fechaMarcacion')),
+    dispositivo: j.strOrNull('dispositivo'),
+  );
+
+  /// Instante de la marca en hora de Bolivia.
+  final DateTime fecha;
+  final String? dispositivo;
+}
+
+/// Página de `GET /mis-asistencias/marcaciones`.
+@immutable
+class PaginaMarcaciones {
+  const PaginaMarcaciones({
+    required this.data,
+    required this.total,
+    required this.page,
+    required this.limit,
+    required this.totalPages,
+  });
+
+  factory PaginaMarcaciones.fromJson(Map<String, dynamic> j) =>
+      PaginaMarcaciones(
+        data: j.objects('data').map(Marcacion.fromJson).toList(),
+        total: j.integer('total'),
+        page: j.integer('page'),
+        limit: j.integer('limit'),
+        totalPages: j.integer('totalPages'),
+      );
+
+  /// Orden descendente (la más reciente primero).
+  final List<Marcacion> data;
+  final int total;
+  final int page;
+  final int limit;
+  final int totalPages;
+
+  bool get tieneAnterior => page > 1;
+  bool get tieneSiguiente => page < totalPages;
 }

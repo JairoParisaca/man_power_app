@@ -88,15 +88,24 @@ class LinkButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.trailingIcon = Icons.chevron_right_rounded,
+    this.color,
+    this.small = false,
   });
 
   final String label;
   final VoidCallback onPressed;
   final IconData? trailingIcon;
 
+  /// Color del texto; por defecto `primary`.
+  final Color? color;
+
+  /// `true` usa label-sm (acciones secundarias dentro de una fila).
+  final bool small;
+
   @override
   Widget build(BuildContext context) {
-    final color = context.colors.primary;
+    final color = this.color ?? context.colors.primary;
+    final style = small ? context.text.labelSmall : context.text.labelLarge;
     return TapScale(
       onTap: onPressed,
       child: Padding(
@@ -104,7 +113,7 @@ class LinkButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(label, style: context.text.labelLarge?.copyWith(color: color)),
+            Text(label, style: style?.copyWith(color: color)),
             if (trailingIcon != null) ...[
               const SizedBox(width: AppSpacing.xs),
               Icon(trailingIcon, size: 18, color: color),

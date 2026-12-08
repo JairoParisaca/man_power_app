@@ -5,6 +5,20 @@ import '../../core/extensions/context_extensions.dart';
 import '../../core/theme/tokens/app_spacing.dart';
 import '../../core/widgets/widgets.dart';
 import '../../features/auth/presentation/auth_controller.dart';
+import '../../features/vacaciones/presentation/vacaciones_providers.dart';
+
+/// "Contabilidad · #1042": departamento (de las solicitudes de vacaciones)
+/// y número de empleado. Sin departamento se usa el rol.
+final subtituloEmpleadoProvider = Provider<String>((ref) {
+  final usuario = ref.watch(usuarioActualProvider);
+  final departamento = ref.watch(
+    vacacionesProvider.select((v) => v.value?.departamento),
+  );
+  return [
+    departamento ?? usuario.nombreRoles,
+    if (usuario.empleadoId != null) '#${usuario.empleadoId}',
+  ].join(' · ');
+});
 
 /// Barra superior de las pestañas principales: logo, empleado y tema.
 class EmpleadoHeader extends ConsumerWidget {
@@ -12,7 +26,8 @@ class EmpleadoHeader extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final empleado = ref.watch(empleadoActualProvider);
+    final usuario = ref.watch(usuarioActualProvider);
+    final subtitulo = ref.watch(subtituloEmpleadoProvider);
     final variant = context.colors.onSurfaceVariant;
 
     return Row(
@@ -25,24 +40,17 @@ class EmpleadoHeader extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                empleado.nombreCompleto,
+                usuario.nombreCompleto,
                 style: context.text.titleMedium,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              Text.rich(
-                TextSpan(
-                  text: '${empleado.area} · ',
-                  children: [
-                    TextSpan(
-                      text: empleado.codigoVisible,
-                      style: const TextStyle(
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
+              Text(
+                subtitulo,
+                style: context.text.labelMedium?.copyWith(
+                  color: variant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
-                style: context.text.labelMedium?.copyWith(color: variant),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/app.dart';
-import 'core/storage/preferences.dart';
+import 'app/bootstrap.dart';
 import 'core/theme/transition/theme_transition.dart';
 
 Future<void> main() async {
@@ -12,7 +12,7 @@ Future<void> main() async {
 
   runApp(
     ProviderScope(
-      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      overrides: appOverrides(prefs: prefs),
       child: const ThemeTransitionHost(child: KaisApp()),
     ),
   );

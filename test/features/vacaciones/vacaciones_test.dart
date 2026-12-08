@@ -1,56 +1,174 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:man_power_app/core/errors/app_exception.dart';
-import 'package:man_power_app/features/vacaciones/data/mock_vacaciones_repository.dart';
+import 'package:man_power_app/core/network/api_client.dart';
+import 'package:man_power_app/core/network/api_exception.dart';
+import 'package:man_power_app/core/utils/business_clock.dart';
+import 'package:man_power_app/features/auth/data/api_auth_repository.dart';
+import 'package:man_power_app/features/vacaciones/data/api_vacaciones_repository.dart';
 import 'package:man_power_app/features/vacaciones/domain/vacaciones.dart';
+import '../../support/fake_api_backend.dart';
 
 void main() {
-  group('calcularDiasSolicitados', () {
-    test('cuenta ambos extremos', () {
-      expect(
-        calcularDiasSolicitados(DateTime(2026, 12, 28), DateTime(2026, 12, 30)),
-        3,
+  setUp(() {
+    // Martes 8 dic 2026, 11:00 en Bolivia.
+    BusinessClock.nowUtc = () => DateTime.utc(2026, 12, 8, 15);
+  });
+
+  group('diasDelRango', () {
+    test('todos completos salvo la jornada del último día', () {
+      final dias = diasDelRango(
+        DateTime(2026, 12, 28),
+        DateTime(2026, 12, 29),
+        jornadaUltimoDia: JornadaVacacion.manana,
       );
-      expect(
-        calcularDiasSolicitados(DateTime(2026, 12, 28), DateTime(2026, 12, 28)),
-        1,
-      );
+      expect(dias, hasLength(2));
+      expect(dias.first.toJson(), {
+        'fecha': '2026-12-28',
+        'cantidad': 1,
+        'jornada': 'COMPLETA',
+      });
+      expect(dias.last.toJson(), {
+        'fecha': '2026-12-29',
+        'cantidad': 0.5,
+        'jornada': 'MANANA',
+      });
+      expect(totalDias(dias), 1.5);
     });
 
-    test('rango invertido devuelve 0', () {
+    test('cruza meses y rechaza rangos invertidos', () {
       expect(
-        calcularDiasSolicitados(DateTime(2026, 12, 30), DateTime(2026, 12, 28)),
-        0,
+        diasDelRango(DateTime(2026, 12, 30), DateTime(2027, 1, 2)),
+        hasLength(4),
+      );
+      expect(
+        diasDelRango(DateTime(2026, 12, 10), DateTime(2026, 12, 9)),
+        isEmpty,
       );
     });
   });
 
-  group('MockVacacionesRepository', () {
-    test('saldo inicial: 14 asignados, 1 usado, 13 disponibles', () async {
-      final saldo = await MockVacacionesRepository().obtenerSaldo();
-      expect(saldo.asignados, 14);
-      expect(saldo.usados, 1);
-      expect(saldo.disponibles, 13);
+  test('parsea la solicitud del contrato (instantes en hora de Bolivia)', () {
+    final s = SolicitudVacaciones.fromJson({
+      'id': 25,
+      'cuentaId': 3,
+      'empleadoId': 8,
+      'empleadoNombre': 'Ana Pérez',
+      'departamentoId': 4,
+      'departamento': 'Operaciones',
+      'tipoVacacionId': 1,
+      'tipoVacacionCodigo': 'VA',
+      'tipoVacacionNombre': 'Vacación anual',
+      'descuentaSaldo': true,
+      'origen': 'SOLICITADA',
+      'estado': 'PENDIENTE',
+      'cantidadDias': 1.5,
+      'fechaDesde': '2030-01-07',
+      'fechaHasta': '2030-01-08',
+      'motivoSolicitud': 'Descanso anual',
+      'motivoResolucion': null,
+      'resueltoPor': null,
+      'fechaResolucion': null,
+      'movimientoId': null,
+      'reprogramadaDesdeId': null,
+      'reprogramadaAId': null,
+      'fechaCreacion': '2026-12-08T15:00:00.000Z',
+      'dias': [
+        {
+          'id': 101,
+          'fecha': '2030-01-07',
+          'cantidad': 1,
+          'jornada': 'COMPLETA',
+        },
+        {
+          'id': 102,
+          'fecha': '2030-01-08',
+          'cantidad': 0.5,
+          'jornada': 'MANANA',
+        },
+      ],
+    });
+    expect(s.estado, EstadoSolicitud.pendiente);
+    expect(s.cantidadDias, 1.5);
+    expect(s.fechaCreacion, DateTime(2026, 12, 8, 11));
+    expect(s.dias.last.jornada, JornadaVacacion.manana);
+    final hoy = BusinessClock.today();
+    expect(s.puedeEditarse(hoy), isTrue);
+    expect(s.puedeAnularse(hoy), isTrue);
+    expect(s.diasComprometidos, 1.5);
+  });
+
+  group('ApiVacacionesRepository contra el backend simulado', () {
+    late ApiVacacionesRepository repo;
+
+    setUp(() async {
+      final backend = FakeApiBackend(latency: Duration.zero);
+      String? token;
+      final api = ApiClient(transport: backend, token: () => token);
+      token = (await ApiAuthRepository(
+        api,
+      ).signIn(username: 'mgarcia', password: 'secreto')).accessToken;
+      repo = ApiVacacionesRepository(api);
     });
 
-    test('una solicitud pendiente reserva días del saldo', () async {
-      final repo = MockVacacionesRepository();
-      final s = await repo.solicitarVacaciones(
-        inicio: DateTime(2027, 1, 4),
-        fin: DateTime(2027, 1, 6),
+    test('cuenta y solicitudes', () async {
+      final cuenta = await repo.obtenerCuenta();
+      expect(cuenta!.totalAdquirido, 14);
+      expect(cuenta.saldo, 13);
+      final solicitudes = await repo.obtenerSolicitudes();
+      expect(solicitudes.map((s) => s.id), [25, 18, 12]);
+      final saldo = SaldoVacaciones(cuenta: cuenta, pendientes: 1.5);
+      expect(saldo.disponibles, 11.5);
+    });
+
+    test('crear, solapamiento 409, editar, reprogramar y anular', () async {
+      final dias = diasDelRango(DateTime(2027, 2, 1), DateTime(2027, 2, 2));
+      final creada = await repo.solicitarVacaciones(
+        dias: dias,
+        motivo: 'Viaje',
       );
-      expect(s.estado, EstadoSolicitud.pendiente);
-      expect(s.folio, 'VAC-205');
-      final saldo = await repo.obtenerSaldo();
-      expect(saldo.disponibles, 10);
+      expect(creada.estado, EstadoSolicitud.pendiente);
+      expect(creada.cantidadDias, 2);
+
+      await expectLater(
+        repo.solicitarVacaciones(dias: dias),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.statusCode, 'status', 409)
+              .having((e) => e.message, 'message', contains('Ya existe')),
+        ),
+      );
+
+      final editada = await repo.editarSolicitud(
+        creada.id,
+        dias: diasDelRango(
+          DateTime(2027, 2, 3),
+          DateTime(2027, 2, 3),
+          jornadaUltimoDia: JornadaVacacion.tarde,
+        ),
+      );
+      expect(editada.id, creada.id);
+      expect(editada.cantidadDias, 0.5);
+
+      final nueva = await repo.reprogramarSolicitud(
+        creada.id,
+        dias: diasDelRango(DateTime(2027, 3, 1), DateTime(2027, 3, 1)),
+        motivo: 'Cambio de fechas',
+      );
+      expect(nueva.reprogramadaDesdeId, creada.id);
+      final original = (await repo.obtenerSolicitudes()).firstWhere(
+        (s) => s.id == creada.id,
+      );
+      expect(original.estado, EstadoSolicitud.reprogramada);
+      expect(original.reprogramadaAId, nueva.id);
+
+      final anulada = await repo.anularSolicitud(nueva.id, motivo: 'Ya no');
+      expect(anulada.estado, EstadoSolicitud.anulada);
+      expect(anulada.motivoResolucion, 'Ya no');
     });
 
-    test('rechaza solicitudes que exceden el máximo', () {
-      expect(
-        () => MockVacacionesRepository().solicitarVacaciones(
-          inicio: DateTime(2027, 1, 1),
-          fin: DateTime(2027, 1, 20),
-        ),
-        throwsA(isA<AppException>()),
+    test('anular exige motivo de 3 caracteres', () async {
+      await expectLater(
+        repo.anularSolicitud(25, motivo: 'no'),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 's', 400)),
       );
     });
   });

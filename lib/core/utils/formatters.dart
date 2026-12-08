@@ -99,5 +99,38 @@ abstract final class Fmt {
   /// `1 día` / `3 días`
   static String days(int n) => n == 1 ? '1 día' : '$n días';
 
+  /// Cantidad de días que admite medios días: `1 día`, `1.5 días`, `0.5 días`.
+  static String dias(num n) => n == 1 ? '1 día' : '${number(n)} días';
+
+  /// Cantidad con un decimal fijo: `1.0 día`, `0.5 días`.
+  static String diasFijo(num n) =>
+      '${n.toStringAsFixed(1)} ${n == 1 ? 'día' : 'días'}';
+
+  /// `15`, `1.5`, `-0.5` (sin ceros decimales sobrantes).
+  static String number(num n) {
+    if (n == n.roundToDouble()) return n.round().toString();
+    return n.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '');
+  }
+
+  /// `+14` / `-1` / `0`.
+  static String signed(num n) => n > 0 ? '+${number(n)}' : number(n);
+
+  /// `7h 50m`, `45m`, `8h`.
+  static String minutes(int m) {
+    final h = m ~/ 60;
+    final r = m % 60;
+    if (h == 0) return '${r}m';
+    if (r == 0) return '${h}h';
+    return '${h}h ${r}m';
+  }
+
+  /// `8 dic · 11:00`
+  static String dateTimeShort(DateTime d) =>
+      '${d.day} ${_monthsShort[d.month - 1]} · '
+      '${_two(d.hour)}:${_two(d.minute)}';
+
+  /// `08:10` a partir de un `DateTime` de pared.
+  static String clock(DateTime d) => '${_two(d.hour)}:${_two(d.minute)}';
+
   static String _two(int n) => n.toString().padLeft(2, '0');
 }

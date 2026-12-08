@@ -2,6 +2,7 @@
 /// agrégalo a `appDestinations` (si va en la barra inferior) o a las rutas
 /// sueltas de `app_router.dart`.
 abstract final class AppRoutes {
+  static const splash = '/';
   static const login = '/login';
   static const inicio = '/inicio';
   static const vacaciones = '/vacaciones';

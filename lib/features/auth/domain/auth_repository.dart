@@ -1,9 +1,18 @@
-import '../../../shared/domain/empleado.dart';
+import 'usuario.dart';
 
-/// Contrato de autenticación. La implementación real (API) reemplazará a
-/// `MockAuthRepository` sin tocar la capa de presentación.
+/// Resultado del login: token de acceso y usuario de la sesión.
+typedef SesionIniciada = ({String accessToken, Usuario usuario});
+
 abstract interface class AuthRepository {
-  Future<Empleado> signIn({required String username, required String password});
+  /// `POST /auth/login`.
+  Future<SesionIniciada> signIn({
+    required String username,
+    required String password,
+  });
 
+  /// `GET /auth/me`: identidad y permisos vigentes.
+  Future<Usuario> me();
+
+  /// `POST /auth/logout`.
   Future<void> signOut();
 }

@@ -1,45 +1,86 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/config/app_config.dart';
-import '../../../shared/domain/empleado.dart';
-import '../data/mock_auth_repository.dart';
+import '../../../core/errors/app_exception.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/network/network_providers.dart';
+import '../data/api_auth_repository.dart';
 import '../domain/auth_repository.dart';
+import '../domain/usuario.dart';
 
-/// Punto de inyección del repositorio. Para usar la API real basta con
-/// sobreescribir este provider (o cambiar la implementación aquí).
-final authRepositoryProvider = Provider<AuthRepository>((ref) {
-  if (ref.watch(appConfigProvider).useMockData) {
-    return MockAuthRepository();
-  }
-  apiNoImplementada(
-    'AuthRepository',
-  ); // TODO(api): return ApiAuthRepository(...)
-});
+final authRepositoryProvider = Provider<AuthRepository>(
+  (ref) => ApiAuthRepository(ref.watch(apiClientProvider)),
+);
 
-/// Sesión actual: `null` si no hay empleado autenticado.
-class AuthController extends Notifier<Empleado?> {
+/// Sesión actual: `null` si no hay usuario autenticado. Al arrancar intenta
+/// restaurar la sesión con el token guardado (`GET /auth/me`).
+class AuthController extends AsyncNotifier<Usuario?> {
+  AuthRepository get _repo => ref.read(authRepositoryProvider);
+
   @override
-  Empleado? build() => null;
+  Future<Usuario?> build() async {
+    // Si la API invalida el token (401), se cierra la sesión local.
+    ref.listen(sessionTokenProvider, (anterior, actual) {
+      if (anterior != null && actual == null && state.value != null) {
+        state = const AsyncData(null);
+      }
+    });
+
+    final storage = ref.read(tokenStorageProvider);
+    final token = await storage.read();
+    if (token == null) return null;
+    ref.read(sessionTokenProvider.notifier).set(token);
+    try {
+      return await _repo.me();
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) await _limpiar();
+      return null;
+    } on AppException {
+      // Sin conexión: se pide login de nuevo, sin borrar el token.
+      ref.read(sessionTokenProvider.notifier).set(null);
+      return null;
+    }
+  }
 
   Future<void> signIn(String username, String password) async {
-    state = await ref
-        .read(authRepositoryProvider)
-        .signIn(username: username, password: password);
+    if (username.trim().isEmpty || password.isEmpty) {
+      throw const AppException('Ingresa tu usuario y contraseña.');
+    }
+    final sesion = await _repo.signIn(username: username, password: password);
+    await ref.read(tokenStorageProvider).write(sesion.accessToken);
+    ref.read(sessionTokenProvider.notifier).set(sesion.accessToken);
+    // /auth/me confirma permisos vigentes; si falla se usa el del login.
+    Usuario usuario = sesion.usuario;
+    try {
+      usuario = await _repo.me();
+    } on AppException {
+      // Se conserva el usuario devuelto por el login.
+    }
+    state = AsyncData(usuario);
   }
 
   Future<void> signOut() async {
-    await ref.read(authRepositoryProvider).signOut();
-    state = null;
+    try {
+      await _repo.signOut();
+    } on AppException {
+      // El token local se borra igualmente.
+    }
+    await _limpiar();
+    state = const AsyncData(null);
+  }
+
+  Future<void> _limpiar() async {
+    await ref.read(tokenStorageProvider).clear();
+    ref.read(sessionTokenProvider.notifier).set(null);
   }
 }
 
-final authControllerProvider = NotifierProvider<AuthController, Empleado?>(
+final authControllerProvider = AsyncNotifierProvider<AuthController, Usuario?>(
   AuthController.new,
 );
 
-/// Empleado autenticado. Solo usar dentro de rutas protegidas.
-final empleadoActualProvider = Provider<Empleado>((ref) {
-  final empleado = ref.watch(authControllerProvider);
-  if (empleado == null) throw StateError('No hay sesión activa');
-  return empleado;
+/// Usuario autenticado. Solo usar dentro de rutas protegidas.
+final usuarioActualProvider = Provider<Usuario>((ref) {
+  final usuario = ref.watch(authControllerProvider).value;
+  if (usuario == null) throw StateError('No hay sesión activa');
+  return usuario;
 });

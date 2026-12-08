@@ -1,30 +1,51 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/config/app_config.dart';
-import '../data/mock_vacaciones_repository.dart';
+import '../../../core/network/network_providers.dart';
+import '../data/api_vacaciones_repository.dart';
 import '../domain/vacaciones.dart';
 import '../domain/vacaciones_repository.dart';
 
-final vacacionesRepositoryProvider = Provider<VacacionesRepository>((ref) {
-  if (ref.watch(appConfigProvider).useMockData) {
-    return MockVacacionesRepository();
-  }
-  apiNoImplementada(
-    'VacacionesRepository',
-  ); // TODO(api): return ApiVacacionesRepository(...)
-});
+final vacacionesRepositoryProvider = Provider<VacacionesRepository>(
+  (ref) => ApiVacacionesRepository(ref.watch(apiClientProvider)),
+);
 
 @immutable
 class VacacionesState {
-  const VacacionesState({required this.saldo, required this.solicitudes});
+  const VacacionesState({required this.cuenta, required this.solicitudes});
 
-  final SaldoVacaciones saldo;
+  /// `null` si el empleado no tiene cuenta activa de vacaciones.
+  final CuentaVacaciones? cuenta;
+
+  /// ID descendente (la más reciente primero).
   final List<SolicitudVacaciones> solicitudes;
 
-  /// Solicitud más reciente (para el resumen de Inicio).
+  SaldoVacaciones? get saldo => cuenta == null
+      ? null
+      : SaldoVacaciones(
+          cuenta: cuenta!,
+          pendientes: solicitudes
+              .where((s) => s.estado == EstadoSolicitud.pendiente)
+              .fold(0, (t, s) => t + s.diasComprometidos),
+        );
+
   SolicitudVacaciones? get ultimaSolicitud =>
       solicitudes.isEmpty ? null : solicitudes.first;
+
+  /// Departamento según la solicitud más reciente que lo informe.
+  String? get departamento {
+    for (final s in solicitudes) {
+      if (s.departamento != null) return s.departamento;
+    }
+    return null;
+  }
+
+  SolicitudVacaciones? porId(int id) {
+    for (final s in solicitudes) {
+      if (s.id == id) return s;
+    }
+    return null;
+  }
 }
 
 class VacacionesController extends AsyncNotifier<VacacionesState> {
@@ -32,29 +53,53 @@ class VacacionesController extends AsyncNotifier<VacacionesState> {
 
   @override
   Future<VacacionesState> build() async {
-    final (saldo, solicitudes) = await (
-      _repo.obtenerSaldo(),
-      _repo.obtenerSolicitudes(),
-    ).wait;
-    return VacacionesState(saldo: saldo, solicitudes: solicitudes);
+    final (
+      cuenta,
+      solicitudes,
+    ) = await (_repo.obtenerCuenta(), _repo.obtenerSolicitudes()).wait
+        .onError<ParallelWaitError>((e, _) {
+          // Se propaga el primer error real (no el envoltorio).
+          throw (e.errors.$1 ?? e.errors.$2)!.error;
+        });
+    return VacacionesState(cuenta: cuenta, solicitudes: solicitudes);
   }
 
-  /// Envía una solicitud y refresca saldo y lista. Lanza `AppException` si
-  /// no es válida.
-  Future<SolicitudVacaciones> solicitarVacaciones({
-    required DateTime inicio,
-    required DateTime fin,
-    String? nota,
-  }) async {
-    final solicitud = await _repo.solicitarVacaciones(
-      inicio: inicio,
-      fin: fin,
-      nota: nota,
-    );
+  Future<T> _yRefrescar<T>(Future<T> Function() accion) async {
+    final resultado = await accion();
     ref.invalidateSelf();
-    await future;
-    return solicitud;
+    try {
+      await future;
+    } on Object {
+      // La operación sí se guardó; la recarga fallida se ve en la pantalla.
+    }
+    return resultado;
   }
+
+  Future<SolicitudVacaciones> solicitarVacaciones({
+    required List<DiaSolicitud> dias,
+    String? motivo,
+  }) =>
+      _yRefrescar(() => _repo.solicitarVacaciones(dias: dias, motivo: motivo));
+
+  Future<SolicitudVacaciones> editarSolicitud(
+    int id, {
+    required List<DiaSolicitud> dias,
+    String? motivo,
+  }) =>
+      _yRefrescar(() => _repo.editarSolicitud(id, dias: dias, motivo: motivo));
+
+  Future<SolicitudVacaciones> anularSolicitud(
+    int id, {
+    required String motivo,
+  }) => _yRefrescar(() => _repo.anularSolicitud(id, motivo: motivo));
+
+  Future<SolicitudVacaciones> reprogramarSolicitud(
+    int id, {
+    required List<DiaSolicitud> dias,
+    required String motivo,
+  }) => _yRefrescar(
+    () => _repo.reprogramarSolicitud(id, dias: dias, motivo: motivo),
+  );
 }
 
 final vacacionesProvider =

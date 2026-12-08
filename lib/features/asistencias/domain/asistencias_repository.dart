@@ -1,17 +1,13 @@
-import 'package:flutter/material.dart';
-
 import 'asistencia.dart';
 
 abstract interface class AsistenciasRepository {
-  Future<JornadaHoy> obtenerJornadaHoy();
+  /// `GET /mis-asistencias`: resumen y jornadas del periodo.
+  Future<ReporteAsistencias> obtenerReporte(PeriodoAsistencia periodo);
 
-  /// Registra la siguiente marca de hoy y devuelve la jornada actualizada.
-  Future<JornadaHoy> registrarMarca(TipoMarca tipo, TimeOfDay hora);
-
-  /// Reinicia la jornada (solo para la demo con datos mock).
-  Future<JornadaHoy> reiniciarJornada();
-
-  Future<List<RegistroAsistencia>> obtenerHistorial();
-
-  Future<ResumenAsistencias> obtenerResumenMensual();
+  /// `GET /mis-asistencias/marcaciones`: marcas crudas paginadas.
+  Future<PaginaMarcaciones> obtenerMarcaciones(
+    PeriodoAsistencia periodo, {
+    int page = 1,
+    int limit = 30,
+  });
 }
