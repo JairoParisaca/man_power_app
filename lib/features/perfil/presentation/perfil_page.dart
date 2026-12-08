@@ -9,11 +9,13 @@ import '../../../core/widgets/widgets.dart';
 import '../../../shared/presentation/empleado_header.dart';
 import '../../asistencias/domain/asistencia.dart';
 import '../../asistencias/presentation/asistencias_providers.dart';
+import '../../asistencias/presentation/widgets/tramos_del_dia.dart';
 import '../../auth/domain/usuario.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../vacaciones/presentation/vacaciones_providers.dart';
 import '../domain/recordatorios.dart';
 import 'perfil_providers.dart';
+import 'recordatorios_sync.dart';
 
 class PerfilPage extends ConsumerWidget {
   const PerfilPage({super.key});
@@ -127,7 +129,7 @@ class _Encabezado extends ConsumerWidget {
                 marcas == null
                     ? '—'
                     : '$marcas ${marcas == 1 ? 'marca' : 'marcas'}',
-                'Asistencia',
+                'Hoy',
                 colors.onSurface,
               ),
             ],
@@ -168,24 +170,13 @@ class _RecordatoriosSection extends ConsumerWidget {
     if (recordatorios == null) return const SizedBox.shrink();
     final controller = ref.read(recordatoriosProvider.notifier);
 
-    final tramos = hoy?.tramos ?? const <TramoJornada>[];
-    final entrada = tramos.isNotEmpty
-        ? tramos.first.inicioEsperado
-        : hoy?.entradaEsperada;
-    final aviso = entrada == null
+    final tramos =
+        ref.watch(tramosReferenciaProvider).value ?? const <TramoJornada>[];
+    final aviso = horaAvisoEntrada(tramos, hoy?.entradaEsperada);
+    final pausa = pausaEntreTramos(tramos);
+    final almuerzo = pausa == null
         ? null
-        : TimeOfDay.fromDateTime(
-            DateTime(
-              2000,
-              1,
-              1,
-              entrada.hour,
-              entrada.minute,
-            ).subtract(const Duration(minutes: 5)),
-          );
-    final almuerzo = tramos.length >= 2
-        ? Fmt.timeRange(tramos[0].finEsperado, tramos[1].inicioEsperado)
-        : null;
+        : Fmt.timeRange(pausa.$1, pausa.$2);
 
     Widget toggle(
       bool valor,
@@ -249,6 +240,7 @@ class _Cuenta extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.colors;
     final variant = colors.onSurfaceVariant;
+    final info = ref.watch(appInfoProvider);
     final estadoColor = usuario.activo ? context.kais.onTime : colors.error;
     final estado =
         '${usuario.estado[0].toUpperCase()}${usuario.estado.substring(1)}';
@@ -262,10 +254,8 @@ class _Cuenta extends ConsumerWidget {
           children: [
             GroupedTile(
               icon: Icons.verified_user_outlined,
-              title: usuario.nombreRoles,
-              subtitle:
-                  '${usuario.resumenPermisos} · Rol ${usuario.rol} · '
-                  'Usuario ${usuario.username}',
+              title: 'Rol ${usuario.rol}',
+              subtitle: '@${usuario.username}',
               trailing: Text(
                 estado,
                 style: context.text.labelMedium?.copyWith(color: estadoColor),
@@ -275,13 +265,13 @@ class _Cuenta extends ConsumerWidget {
               icon: Icons.info_outline_rounded,
               iconColor: variant,
               title: 'Versión de la app',
-              trailing: Text(AppInfo.version, style: context.mono(variant)),
+              trailing: Text(info.versionVisible, style: context.mono(variant)),
             ),
             GroupedTile(
               icon: Icons.code_rounded,
               iconColor: variant,
               title: 'Publicado por',
-              trailing: Text(AppInfo.publisher, style: context.mono(variant)),
+              trailing: Text(info.publisher, style: context.mono(variant)),
             ),
           ],
         ),

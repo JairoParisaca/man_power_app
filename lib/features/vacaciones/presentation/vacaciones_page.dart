@@ -107,12 +107,16 @@ class _VacacionesPageState extends ConsumerState<VacacionesPage> {
                       GroupedList(
                         children: [
                           for (final s in visibles)
-                            _SolicitudFila(solicitud: s, usuario: usuario),
+                            _SolicitudFila(solicitud: s),
                         ],
                       ),
                   ],
                 ),
-                if (data.cuenta != null) _Movimientos(cuenta: data.cuenta!),
+                if (data.cuenta != null)
+                  _Movimientos(
+                    cuenta: data.cuenta!,
+                    solicitudes: data.solicitudes,
+                  ),
               ],
             );
           },
@@ -230,7 +234,7 @@ class _Saldo extends StatelessWidget {
           children: [
             Expanded(
               child: CaptionText(
-                '${Fmt.number(saldo.disponibles)} de ${Fmt.dias(saldo.anual)} disponibles · '
+                '${Fmt.number(saldo.disponibles)} de ${Fmt.dias(saldo.anual)} · '
                 'Máx. ${Fmt.number(saldo.disponibles)} por solicitud',
               ),
             ),
@@ -261,96 +265,41 @@ class _Saldo extends StatelessWidget {
   }
 }
 
-/// Fila de solicitud: resumen + acciones (si aplican) + "Ver detalle".
+/// Fila de solicitud: ícono de estado, fechas, folio y días. Las acciones
+/// (editar, reprogramar, anular) viven en el detalle.
 class _SolicitudFila extends StatelessWidget {
-  const _SolicitudFila({required this.solicitud, required this.usuario});
+  const _SolicitudFila({required this.solicitud});
 
   final SolicitudVacaciones solicitud;
-  final Usuario usuario;
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.colors;
-    final acciones = AccionesSolicitud(
-      solicitud,
-      usuario,
-      BusinessClock.today(),
-    );
-    void verDetalle() => showDetalleSolicitudSheet(context, solicitud.id);
-
     return TapScale(
-      onTap: verDetalle,
+      onTap: () => showDetalleSolicitudSheet(context, solicitud.id),
       child: Padding(
         padding: AppSpacing.groupedRow,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SolicitudResumen(solicitud: solicitud),
-            if (acciones.alguna) ...[
-              const SizedBox(height: AppSpacing.sm),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Wrap(
-                      spacing: AppSpacing.md,
-                      runSpacing: AppSpacing.xs,
-                      children: [
-                        if (acciones.editar)
-                          LinkButton(
-                            label: 'Editar',
-                            small: true,
-                            trailingIcon: null,
-                            onPressed: () =>
-                                AccionSolicitud.editar(context, solicitud),
-                          ),
-                        if (acciones.reprogramar)
-                          LinkButton(
-                            label: 'Reprogramar',
-                            small: true,
-                            trailingIcon: null,
-                            color: colors.onSurfaceVariant,
-                            onPressed: () =>
-                                AccionSolicitud.reprogramar(context, solicitud),
-                          ),
-                        if (acciones.anular)
-                          LinkButton(
-                            label: 'Anular',
-                            small: true,
-                            trailingIcon: null,
-                            color: colors.error,
-                            onPressed: () =>
-                                AccionSolicitud.anular(context, solicitud),
-                          ),
-                      ],
-                    ),
-                  ),
-                  LinkButton(
-                    label: 'Ver detalle ›',
-                    small: true,
-                    trailingIcon: null,
-                    onPressed: verDetalle,
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
+        child: SolicitudResumen(solicitud: solicitud),
       ),
     );
   }
 }
 
-/// Periodos adquiridos y movimientos del saldo (`/vacaciones/mi-cuenta`).
+/// Movimientos del saldo del periodo (`/vacaciones/mi-cuenta`).
 class _Movimientos extends StatelessWidget {
-  const _Movimientos({required this.cuenta});
+  const _Movimientos({required this.cuenta, required this.solicitudes});
 
   final CuentaVacaciones cuenta;
+  final List<SolicitudVacaciones> solicitudes;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final variant = colors.onSurfaceVariant;
     final periodo = cuenta.periodoActual;
+    final folioPorMovimiento = {
+      for (final s in solicitudes)
+        if (s.movimientoId != null) s.movimientoId!: s.folioVisible,
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -362,93 +311,68 @@ class _Movimientos extends StatelessWidget {
               : CaptionText('Aniversario ${periodo.aniversario}'),
         ),
         const SizedBox(height: AppSpacing.md),
-        if (cuenta.periodos.isEmpty && cuenta.movimientos.isEmpty)
-          const CaptionText('Tu cuenta aún no tiene periodos ni movimientos.')
-        else ...[
-          if (cuenta.periodos.isNotEmpty) ...[
-            GroupedList(
-              children: [
-                for (final p in cuenta.periodos)
-                  Padding(
-                    padding: AppSpacing.groupedRow,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Aniversario ${p.aniversario}',
-                                style: context.text.titleMedium,
+        if (cuenta.movimientos.isEmpty)
+          const CaptionText('Tu cuenta aún no tiene movimientos.')
+        else
+          GroupedList(
+            children: [
+              for (final m in cuenta.movimientos)
+                Padding(
+                  padding: AppSpacing.groupedRow,
+                  child: Row(
+                    children: [
+                      Icon(
+                        m.dias < 0
+                            ? Icons.do_not_disturb_on_outlined
+                            : Icons.add_circle_outline_rounded,
+                        size: 22,
+                        color: m.revertido
+                            ? variant
+                            : m.dias < 0
+                            ? colors.error
+                            : colors.primary,
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              m.tipo.etiqueta,
+                              style: context.text.titleMedium?.copyWith(
+                                decoration: m.revertido
+                                    ? TextDecoration.lineThrough
+                                    : null,
                               ),
-                              CaptionText(
-                                'Adquirido ${Fmt.date(p.fechaAdquisicion)} · '
-                                '${Fmt.number(p.diasOtorgados)} otorgados · '
-                                '${Fmt.number(p.diasConsumidos)} consumidos',
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              [
+                                Fmt.date(m.fechaEfectiva),
+                                ?(folioPorMovimiento[m.id] ?? m.registradoPor),
+                                if (m.revertido) 'Revertido',
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.labelMedium?.copyWith(
+                                color: variant,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          Fmt.number(p.diasDisponibles),
-                          style: context.mono(colors.primary),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Text(
+                        Fmt.signed(m.dias),
+                        style: context.mono(
+                          m.dias < 0 ? colors.error : colors.primary,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-          ],
-          if (cuenta.movimientos.isNotEmpty)
-            GroupedList(
-              children: [
-                for (final m in cuenta.movimientos)
-                  Padding(
-                    padding: AppSpacing.groupedRow,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                m.tipo.etiqueta,
-                                style: context.text.titleMedium?.copyWith(
-                                  decoration: m.revertido
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                                ),
-                              ),
-                              CaptionText(
-                                [
-                                  Fmt.date(m.fechaEfectiva),
-                                  if (m.registradoPor != null) m.registradoPor!,
-                                  if (m.revertido) 'Revertido',
-                                  if (m.movimientoReversadoId != null)
-                                    'Revierte #${m.movimientoReversadoId}',
-                                ].join(' · '),
-                              ),
-                              CaptionText(
-                                '${m.motivo} · saldo ${Fmt.number(m.saldoAnterior)} → '
-                                '${Fmt.number(m.saldoPosterior)}',
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.md),
-                        Text(
-                          Fmt.signed(m.dias),
-                          style: context.mono(
-                            m.dias < 0 ? colors.error : colors.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-        ],
+                ),
+            ],
+          ),
       ],
     );
   }

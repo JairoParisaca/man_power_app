@@ -5,55 +5,209 @@ import '../../../../core/theme/tokens/app_spacing.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../domain/asistencia.dart';
 
-/// Marcas registradas por tramo ("Mañana ent. 08:10 · Mañana sal. 12:00 …"),
-/// en filas de 4 columnas. La entrada con atraso y la salida anticipada se
-/// resaltan en color de error.
-class TramosDelDia extends StatelessWidget {
-  const TramosDelDia({super.key, required this.tramos});
+/// Ícono del tramo según su posición: amanecer para el primero, sol para el
+/// segundo y luna para los siguientes.
+IconData iconoTramo(int indice) => switch (indice) {
+  0 => Icons.wb_twilight_rounded,
+  1 => Icons.wb_sunny_outlined,
+  _ => Icons.nightlight_outlined,
+};
+
+/// Nombre del tramo sin el horario entre paréntesis que a veces agrega la
+/// API: "turno mañana (07:30 – 12:00)" → "Turno mañana".
+String nombreCortoTramo(TramoJornada t) {
+  final base = t.nombre.split('(').first.trim();
+  if (base.isEmpty) return 'Tramo ${t.numero}';
+  return base[0].toUpperCase() + base.substring(1);
+}
+
+/// Nombre del tramo para frases, sin "turno" ni horario: "mañana", "tarde".
+String etiquetaTramo(TramoJornada t) => nombreCortoTramo(
+  t,
+).replaceFirst(RegExp(r'^turno\s+', caseSensitive: false), '').toLowerCase();
+
+/// Horario completo de un tramo: "Turno mañana (07:30–12:00)".
+String descripcionTramo(TramoJornada t) =>
+    '${nombreCortoTramo(t).toLowerCase()} '
+    '(${Fmt.timeRange(t.inicioEsperado, t.finEsperado, sep: '–')})';
+
+/// Marcas que faltan en los tramos de un día.
+int marcasFaltantes(List<TramoJornada> tramos) => tramos.fold(
+  0,
+  (n, t) =>
+      n +
+      (t.entradaRegistrada == null ? 1 : 0) +
+      (t.salidaRegistrada == null ? 1 : 0),
+);
+
+/// Pausa entre el primer y el segundo tramo (p. ej. almuerzo 12:00–13:00).
+(TimeOfDay, TimeOfDay)? pausaEntreTramos(List<TramoJornada> tramos) {
+  if (tramos.length < 2) return null;
+  final fin = tramos[0].finEsperado;
+  final inicio = tramos[1].inicioEsperado;
+  if (fin == inicio) return null;
+  return (fin, inicio);
+}
+
+/// Una línea por tramo con ícono: `☀ 07:48 → 12:04`. La entrada con atraso
+/// y la salida anticipada se resaltan en color de error.
+class TramosCompactos extends StatelessWidget {
+  const TramosCompactos({super.key, required this.tramos});
 
   final List<TramoJornada> tramos;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final celdas = <(String, TimeOfDay?, bool)>[
-      for (final t in tramos) ...[
-        ('${t.nombre} ent.', t.entradaRegistrada, t.minutosAtraso > 0),
-        ('${t.nombre} sal.', t.salidaRegistrada, t.minutosSalidaAnticipada > 0),
-      ],
-    ];
+    final variant = colors.onSurfaceVariant;
 
-    Widget celda((String, TimeOfDay?, bool) c) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    TextSpan hora(TimeOfDay? t, bool resaltar) => TextSpan(
+      text: Fmt.time(t),
+      style: resaltar ? TextStyle(color: colors.error) : null,
+    );
+
+    return Wrap(
+      spacing: AppSpacing.lg,
+      runSpacing: AppSpacing.xs,
       children: [
-        Text(
-          c.$1,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: context.text.labelSmall?.copyWith(
-            color: colors.onSurfaceVariant,
+        for (final (i, t) in tramos.indexed)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(iconoTramo(i), size: 16, color: variant),
+              const SizedBox(width: AppSpacing.xs),
+              Text.rich(
+                TextSpan(
+                  style: context.mono(variant),
+                  children: [
+                    hora(t.entradaRegistrada, t.minutosAtraso > 0),
+                    const TextSpan(text: ' → '),
+                    hora(t.salidaRegistrada, t.minutosSalidaAnticipada > 0),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ),
-        Text(
-          Fmt.time(c.$2),
-          style: context.mono(c.$3 ? colors.error : colors.onSurface),
-        ),
       ],
     );
+  }
+}
+
+/// Una píldora de marca: ícono, `Ent`/`Sal`, hora y si va resaltada.
+typedef PildoraMarca = (IconData, String, String, bool);
+
+/// Marcas del día como píldoras con ícono: "Ent 07:58", "Sal 12:03"…
+class MarcasEnPildoras extends StatelessWidget {
+  const MarcasEnPildoras({super.key, required this.pildoras});
+
+  /// Desde los tramos calculados por la API.
+  factory MarcasEnPildoras.deTramos(List<TramoJornada> tramos) {
+    final ultimo = tramos.length - 1;
+    return MarcasEnPildoras(
+      pildoras: [
+        for (final (i, t) in tramos.indexed) ...[
+          (
+            iconoTramo(i),
+            'Ent',
+            Fmt.time(t.entradaRegistrada),
+            t.minutosAtraso > 0,
+          ),
+          (
+            i == ultimo ? Icons.logout_rounded : Icons.restaurant_rounded,
+            'Sal',
+            Fmt.time(t.salidaRegistrada),
+            t.minutosSalidaAnticipada > 0,
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Desde las marcas crudas (orden ascendente) cuando la API aún no calculó
+  /// los tramos del día: se alternan entrada y salida en [cantidadTramos].
+  factory MarcasEnPildoras.deMarcas(List<DateTime> marcas, int cantidadTramos) {
+    final tramos = [cantidadTramos, (marcas.length + 1) ~/ 2, 1].reduce(
+      (a, b) => a > b ? a : b,
+    );
+    String hora(int i) => i < marcas.length ? Fmt.clock(marcas[i]) : '--:--';
+    return MarcasEnPildoras(
+      pildoras: [
+        for (var i = 0; i < tramos; i++) ...[
+          (iconoTramo(i), 'Ent', hora(i * 2), false),
+          (
+            i == tramos - 1 ? Icons.logout_rounded : Icons.restaurant_rounded,
+            'Sal',
+            hora(i * 2 + 1),
+            false,
+          ),
+        ],
+      ],
+    );
+  }
+
+  final List<PildoraMarca> pildoras;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+
+    Widget pildora(PildoraMarca p) {
+      final (icono, etiqueta, hora, resaltar) = p;
+      final registrada = !hora.startsWith('-');
+      return Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.sm,
+        ),
+        decoration: BoxDecoration(
+          color: registrada
+              ? colors.surfaceContainerLow
+              : colors.surfaceContainerLow.withValues(alpha: 0.5),
+          borderRadius: AppRadius.lgAll,
+        ),
+        child: Column(
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icono, size: 14, color: colors.primary),
+                const SizedBox(width: 2),
+                Text(
+                  etiqueta,
+                  style: context.text.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              hora,
+              style: context.mono(
+                resaltar
+                    ? colors.error
+                    : registrada
+                    ? colors.onSurface
+                    : colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var i = 0; i < celdas.length; i += 4) ...[
+        for (var i = 0; i < pildoras.length; i += 4) ...[
           if (i > 0) const SizedBox(height: AppSpacing.sm),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (var j = i; j < i + 4; j++) ...[
-                if (j > i) const SizedBox(width: AppSpacing.xs),
+                if (j > i) const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: j < celdas.length
-                      ? celda(celdas[j])
+                  child: j < pildoras.length
+                      ? pildora(pildoras[j])
                       : const SizedBox.shrink(),
                 ),
               ],
@@ -64,10 +218,3 @@ class TramosDelDia extends StatelessWidget {
     );
   }
 }
-
-/// Resumen en una línea: `07:28–12:02 · 13:00–16:34`.
-String rangoTramos(List<TramoJornada> tramos) => tramos
-    .map(
-      (t) => '${Fmt.time(t.entradaRegistrada)}–${Fmt.time(t.salidaRegistrada)}',
-    )
-    .join(' · ');

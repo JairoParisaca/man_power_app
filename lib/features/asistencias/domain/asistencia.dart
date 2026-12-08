@@ -50,10 +50,10 @@ enum EstadoAsistencia {
     'Salida anticipada',
     TonoEstado.negativo,
   ),
-  conIncidencias('CON_INCIDENCIAS', 'Con incidencias', TonoEstado.advertencia),
+  conIncidencias('CON_INCIDENCIAS', 'Incidencias', TonoEstado.advertencia),
   marcacionIncompleta(
     'MARCACION_INCOMPLETA',
-    'Marcación incompleta',
+    'Incompleta',
     TonoEstado.advertencia,
   ),
   ausencia('AUSENCIA', 'Ausencia', TonoEstado.negativo),
@@ -69,12 +69,12 @@ enum EstadoAsistencia {
   ),
   excepcionConMarcacion(
     'EXCEPCION_CON_MARCACION',
-    'Excepción con marcación',
+    'Excepción',
     TonoEstado.informativo,
   ),
   parcialmenteJustificada(
     'PARCIALMENTE_JUSTIFICADA',
-    'Parcialmente justificada',
+    'Parcial',
     TonoEstado.advertencia,
   ),
 

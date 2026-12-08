@@ -10,6 +10,7 @@ export 'feedback_banner.dart';
 export 'glass_surface.dart';
 export 'grouped_list.dart';
 export 'grouped_text_field.dart';
+export 'info_chip_grid.dart';
 export 'primary_button.dart';
 export 'section_header.dart';
 export 'segmented_control.dart';

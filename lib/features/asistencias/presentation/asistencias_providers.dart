@@ -77,3 +77,18 @@ void refrescarAsistencias(WidgetRef ref) {
   ref.invalidate(marcacionesHoyProvider);
   ref.invalidate(jornadaHoyProvider);
 }
+
+/// Tramos de referencia del horario: los de hoy o, si la API aún no los
+/// calculó, los del último día que los tenga (sirven para el almuerzo, las
+/// marcas esperadas y los recordatorios).
+final tramosReferenciaProvider = FutureProvider<List<TramoJornada>>((
+  ref,
+) async {
+  final reporte = await ref.watch(
+    reporteAsistenciasProvider(ref.watch(periodoRecienteProvider)).future,
+  );
+  for (final d in reporte.diasRecientes) {
+    if (d.tramos.isNotEmpty) return d.tramos;
+  }
+  return const [];
+});

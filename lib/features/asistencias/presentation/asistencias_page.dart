@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
+import '../../../core/utils/dias_habiles.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../shared/presentation/async_value_view.dart';
@@ -79,7 +80,7 @@ class _AsistenciasPageState extends ConsumerState<AsistenciasPage> {
               segments: [
                 const Segment(
                   value: _Vista.jornadas,
-                  label: 'Jornadas (tramos)',
+                  label: 'Jornadas',
                 ),
                 Segment(
                   value: _Vista.marcaciones,
@@ -93,7 +94,11 @@ class _AsistenciasPageState extends ConsumerState<AsistenciasPage> {
               AsyncValueView(
                 value: reporte,
                 data: (r) => _Jornadas(
-                  dias: r.diasRecientes,
+                  // Sábados y domingos no se muestran.
+                  dias: [
+                    for (final d in r.diasRecientes)
+                      if (d.fecha.esHabil) d,
+                  ],
                   filtro: _filtro,
                   coincide: _coincide,
                   onFiltro: (f) => setState(() => _filtro = f),
@@ -148,15 +153,22 @@ class _Resumen extends StatelessWidget {
       ),
     );
 
-    final secundarios = [
-      'Trabajado ${Fmt.minutes(r.minutosTrabajados)}',
-      if (r.diasSinMarcacion > 0) 'Sin marcación ${r.diasSinMarcacion}',
+    final indicadores = <(IconData, String, String)>[
+      (Icons.schedule_rounded, Fmt.minutes(r.minutosTrabajados), 'Trabajado'),
+      if (r.diasSinMarcacion > 0)
+        (Icons.event_busy_rounded, '${r.diasSinMarcacion}', 'Sin marcación'),
       if (r.diasMarcacionIncompleta > 0)
-        'Incompletas ${r.diasMarcacionIncompleta}',
-      if (r.diasEnCurso > 0) 'En curso ${r.diasEnCurso}',
-      if (r.diasNoLaborables > 0) 'No laborables ${r.diasNoLaborables}',
-      if (r.diasSinCalcular > 0) 'Sin calcular ${r.diasSinCalcular}',
-      if (r.diasSinHorario > 0) 'Sin horario ${r.diasSinHorario}',
+        (
+          Icons.warning_amber_rounded,
+          '${r.diasMarcacionIncompleta}',
+          'Incompletas',
+        ),
+      if (r.diasEnCurso > 0)
+        (Icons.pending_outlined, '${r.diasEnCurso}', 'En curso'),
+      if (r.diasSinCalcular > 0)
+        (Icons.hourglass_empty_rounded, '${r.diasSinCalcular}', 'Sin calcular'),
+      if (r.diasSinHorario > 0)
+        (Icons.event_note_outlined, '${r.diasSinHorario}', 'Sin horario'),
     ];
 
     return Column(
@@ -181,14 +193,32 @@ class _Resumen extends StatelessWidget {
             const SizedBox(width: AppSpacing.md),
             columna(
               promedio == null ? '—' : '${promedio.round()}',
-              'Min/día prom.',
+              'Min/día',
               colors.onSurface,
             ),
           ],
         ),
         const SizedBox(height: AppSpacing.md),
-        CaptionText(
-          '${secundarios.join(' · ')} · ${reporte.diasPeriodo} días consultados',
+        Wrap(
+          spacing: AppSpacing.lg,
+          runSpacing: AppSpacing.sm,
+          children: [
+            for (final (icono, valor, nombre) in indicadores)
+              Tooltip(
+                message: nombre,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icono, size: 16, color: colors.onSurfaceVariant),
+                    const SizedBox(width: AppSpacing.xs),
+                    Text(
+                      valor,
+                      style: context.mono(colors.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+          ],
         ),
         if (!reporte.dispositivoVinculado || !reporte.controlAsistencia) ...[
           const SizedBox(height: AppSpacing.md),
@@ -249,7 +279,7 @@ class _Jornadas extends StatelessWidget {
             ),
             Segment(
               value: _FiltroJornada.conAtraso,
-              label: 'Con atraso ($conAtraso)',
+              label: 'Atraso ($conAtraso)',
             ),
           ],
         ),
@@ -267,16 +297,50 @@ class _Jornadas extends StatelessWidget {
   }
 }
 
-class _JornadaTile extends StatelessWidget {
+class _JornadaTile extends StatefulWidget {
   const _JornadaTile({required this.dia});
 
   final DiaAsistencia dia;
 
   @override
+  State<_JornadaTile> createState() => _JornadaTileState();
+}
+
+class _JornadaTileState extends State<_JornadaTile> {
+  bool _abierto = false;
+
+  /// Resumen corto de la incidencia: `2 sin marcar · 220m`,
+  /// `+19m atraso · 476m` o `null` si no hay nada que destacar.
+  (IconData, String, bool)? _incidencia(DiaAsistencia d) {
+    final trabajados = d.minutosTrabajados == null
+        ? null
+        : '${d.minutosTrabajados}m';
+    String con(String texto) =>
+        trabajados == null ? texto : '$texto · $trabajados';
+    final faltan = marcasFaltantes(d.tramos);
+    if (faltan > 0 && d.estado != EstadoAsistencia.enCurso) {
+      return (Icons.info_outline_rounded, con('$faltan sin marcar'), false);
+    }
+    final atraso = d.minutosAtraso ?? 0;
+    if (atraso > 0) {
+      return (Icons.timer_outlined, con('+${atraso}m atraso'), true);
+    }
+    final anticipada = d.minutosSalidaAnticipada ?? 0;
+    if (anticipada > 0) {
+      return (Icons.timer_outlined, con('−${anticipada}m salida'), true);
+    }
+    if (d.observaciones.isNotEmpty) {
+      return (Icons.info_outline_rounded, con('Observación'), false);
+    }
+    return null;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final dia = widget.dia;
     final colors = context.colors;
-    final hayIncidencia = dia.estado.tono == TonoEstado.negativo;
-    final trabajados = dia.minutosTrabajados;
+    final incidencia = _incidencia(dia);
+    final expandible = dia.observaciones.isNotEmpty;
 
     return TapScale(
       onTap: () => showDetalleJornadaSheet(context, dia),
@@ -298,19 +362,87 @@ class _JornadaTile extends StatelessWidget {
             ),
             if (dia.tramos.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
-              TramosDelDia(tramos: dia.tramos),
+              TramosCompactos(tramos: dia.tramos),
             ],
-            if (dia.observaciones.isNotEmpty) ...[
+            if (incidencia != null) ...[
               const SizedBox(height: AppSpacing.sm),
-              Text(
-                'Observación: ${dia.observaciones.join(' · ')}'
-                '${trabajados == null ? '' : ' · $trabajados min trabajados'}',
-                style: context.text.labelSmall?.copyWith(
-                  color: hayIncidencia ? colors.error : colors.onSurfaceVariant,
-                ),
+              _LineaIncidencia(
+                icono: incidencia.$1,
+                texto: incidencia.$2,
+                color: incidencia.$3 ? colors.error : colors.onSurfaceVariant,
+                abierto: _abierto,
+                onTap: expandible
+                    ? () => setState(() => _abierto = !_abierto)
+                    : null,
+              ),
+              AnimatedSize(
+                duration: AppMotion.stateChange,
+                alignment: Alignment.topCenter,
+                child: _abierto && expandible
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.xs),
+                        child: Text(
+                          dia.observaciones.join('\n'),
+                          style: context.text.labelMedium?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    : const SizedBox(width: double.infinity),
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LineaIncidencia extends StatelessWidget {
+  const _LineaIncidencia({
+    required this.icono,
+    required this.texto,
+    required this.color,
+    required this.abierto,
+    this.onTap,
+  });
+
+  final IconData icono;
+  final String texto;
+  final Color color;
+  final bool abierto;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fila = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icono, size: 16, color: color),
+        const SizedBox(width: AppSpacing.xs),
+        Flexible(
+          child: Text(
+            texto,
+            style: context.text.labelMedium?.copyWith(color: color),
+          ),
+        ),
+        if (onTap != null)
+          AnimatedRotation(
+            turns: abierto ? 0.5 : 0,
+            duration: AppMotion.stateChange,
+            child: Icon(Icons.expand_more_rounded, size: 18, color: color),
+          ),
+      ],
+    );
+    if (onTap == null) return Align(alignment: Alignment.centerLeft, child: fila);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: fila,
         ),
       ),
     );
@@ -339,9 +471,9 @@ class _Marcaciones extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionHeader(
-          title: 'Marcaciones brutas',
+          title: 'Marcaciones',
           trailing: value.hasValue
-              ? CaptionText('Total: ${value.value!.total} · BO')
+              ? CaptionText('Total: ${value.value!.total}')
               : null,
         ),
         const SizedBox(height: AppSpacing.md),
@@ -362,6 +494,12 @@ class _Marcaciones extends StatelessWidget {
                         padding: AppSpacing.groupedRow,
                         child: Row(
                           children: [
+                            Icon(
+                              Icons.fingerprint_rounded,
+                              size: 22,
+                              color: colors.primary,
+                            ),
+                            const SizedBox(width: AppSpacing.md),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -370,11 +508,12 @@ class _Marcaciones extends StatelessWidget {
                                     Fmt.clock(m.fecha),
                                     style: context.mono(),
                                   ),
-                                  const SizedBox(height: AppSpacing.xs),
+                                  const SizedBox(height: 2),
                                   CaptionText(Fmt.date(m.fecha)),
                                 ],
                               ),
                             ),
+                            const SizedBox(width: AppSpacing.sm),
                             StatusLabel(
                               label: m.dispositivo ?? 'Sin dispositivo',
                               icon: Icons.sensors_rounded,

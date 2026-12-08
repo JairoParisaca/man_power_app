@@ -5,6 +5,7 @@ import '../../../core/errors/app_exception.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
 import '../../../core/utils/business_clock.dart';
+import '../../../core/utils/dias_habiles.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../auth/domain/usuario.dart';
@@ -86,47 +87,93 @@ class DetalleSolicitudSheet extends ConsumerWidget {
     final acciones = AccionesSolicitud(s, usuario, BusinessClock.today());
     final (icono, color) = estiloEstadoSolicitud(context, s.estado);
 
-    final impacto = !s.descuentaSaldo
-        ? 'No descuenta saldo'
-        : switch (s.estado) {
-            EstadoSolicitud.pendiente => 'Descuenta saldo al aprobarse',
-            EstadoSolicitud.aprobada => 'Descontado del saldo',
-            _ => 'Sin efecto en el saldo',
-          };
+    final resolvio = switch (s.estado) {
+      EstadoSolicitud.aprobada => 'Aprobó',
+      EstadoSolicitud.rechazada => 'Rechazó',
+      EstadoSolicitud.anulada => 'Anuló',
+      _ => 'Resuelto',
+    };
+    final datos = [
+      InfoChip(
+        icon: Icons.account_tree_outlined,
+        label: 'Origen',
+        value: s.origen.codigo,
+      ),
+      if (s.departamento != null)
+        InfoChip(
+          icon: Icons.domain_rounded,
+          label: 'Depto.',
+          value: s.departamento!,
+        ),
+      InfoChip(
+        icon: Icons.verified_user_outlined,
+        label: resolvio,
+        value:
+            s.resueltoPor ??
+            (s.estado == EstadoSolicitud.pendiente ? 'En revisión' : '—'),
+      ),
+      if (s.movimientoId != null)
+        InfoChip(
+          icon: Icons.receipt_long_outlined,
+          label: 'Saldo',
+          value: '#${s.movimientoId}',
+          mono: true,
+        ),
+      InfoChip(
+        icon: Icons.event_outlined,
+        label: 'Creada',
+        value: Fmt.date(s.fechaCreacion),
+        mono: true,
+      ),
+      if (s.fechaResolucion != null)
+        InfoChip(
+          icon: Icons.task_alt_rounded,
+          label: 'Resuelta',
+          value: Fmt.date(s.fechaResolucion!),
+          mono: true,
+        ),
+      if (s.reprogramadaDesdeId != null)
+        InfoChip(
+          icon: Icons.history_rounded,
+          label: 'Viene de',
+          value: '#${s.reprogramadaDesdeId}',
+          mono: true,
+        ),
+      if (s.reprogramadaAId != null)
+        InfoChip(
+          icon: Icons.event_repeat_rounded,
+          label: 'Pasó a',
+          value: '#${s.reprogramadaAId}',
+          mono: true,
+        ),
+    ];
+    // Sábados y domingos no se muestran ni cuentan.
+    final diasHabiles = [
+      for (final d in s.dias)
+        if (d.fecha.esHabil) d,
+    ];
 
-    Widget fila(String etiqueta, String valor, {bool mono = false, Color? c}) =>
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.lg,
-            vertical: AppSpacing.sm,
+    Widget nota(IconData icono, String texto) => Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icono, size: 18, color: variant),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              texto,
+              style: context.text.bodyMedium?.copyWith(color: colors.onSurface),
+            ),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                etiqueta,
-                style: context.text.bodyMedium?.copyWith(color: variant),
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Text(
-                  valor,
-                  textAlign: TextAlign.right,
-                  style: mono
-                      ? context.mono(c ?? colors.onSurface)
-                      : context.text.bodyMedium?.copyWith(
-                          color: c ?? colors.onSurface,
-                        ),
-                ),
-              ),
-            ],
-          ),
-        );
+        ],
+      ),
+    );
 
     return BottomSheetLayout(
       title: 'Detalle de solicitud',
       subtitle: Text(
-        'Folio ${s.folioVisible} · ${s.tipoVacacionCodigo}',
+        '${s.folioVisible} · ${tipoCortoSolicitud(s)}',
         style: context.mono(variant),
       ),
       children: [
@@ -161,82 +208,62 @@ class DetalleSolicitudSheet extends ConsumerWidget {
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
-          '${Fmt.dateRange(s.fechaDesde, s.fechaHasta)} · '
-          '${s.tipoVacacionNombre} · $impacto',
+          '${Fmt.dateRange(s.fechaDesde, s.fechaHasta)} · ${s.tipoVacacionNombre}',
           style: context.text.bodyMedium?.copyWith(color: variant),
         ),
-        const SizedBox(height: AppSpacing.lg),
-        GroupedList(
-          header: 'Días solicitados (${s.dias.length})',
-          children: [
-            for (final d in s.dias)
-              Padding(
-                padding: AppSpacing.groupedRow,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            Fmt.date(d.fecha),
-                            style: context.text.titleMedium,
-                          ),
-                          CaptionText(
-                            d.jornada.esMedia
-                                ? 'Media jornada · ${d.jornada.etiqueta.toUpperCase()}'
-                                : 'Jornada ${d.jornada.codigo}',
-                          ),
-                        ],
+        if (diasHabiles.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.lg),
+          GroupedList(
+            header: 'Días solicitados',
+            children: [
+              for (final d in diasHabiles)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.md,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        d.jornada.esMedia
+                            ? Icons.contrast_rounded
+                            : Icons.circle_outlined,
+                        size: 18,
+                        color: colors.primary,
                       ),
-                    ),
-                    Text(
-                      Fmt.diasFijo(d.cantidad),
-                      style: context.mono(colors.primary),
-                    ),
-                  ],
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Text(
+                          Fmt.date(d.fecha),
+                          style: context.text.titleSmall,
+                        ),
+                      ),
+                      Text(
+                        d.jornada.etiqueta,
+                        style: context.text.labelMedium?.copyWith(
+                          color: variant,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Text(
+                        diasCortos(d.cantidad),
+                        style: context.mono(colors.primary),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-          ],
-        ),
+            ],
+          ),
+        ],
         const SizedBox(height: AppSpacing.lg),
-        GroupedList(
-          header: 'Detalles y resolución',
-          children: [
-            fila('Origen', s.origen.codigo),
-            if (s.departamento != null) fila('Departamento', s.departamento!),
-            fila('Motivo', s.motivoSolicitud ?? '—'),
-            fila(
-              'Resuelto por',
-              s.resueltoPor ??
-                  (s.estado == EstadoSolicitud.pendiente ? 'En revisión' : '—'),
-              c: s.resueltoPor == null ? variant : null,
-            ),
-            if (s.motivoResolucion != null)
-              fila('Motivo de resolución', s.motivoResolucion!),
-            if (s.fechaResolucion != null)
-              fila(
-                'Resolución (BO)',
-                Fmt.dateTimeShort(s.fechaResolucion!),
-                mono: true,
-              ),
-            fila(
-              'Creación (BO)',
-              Fmt.dateTimeShort(s.fechaCreacion),
-              mono: true,
-            ),
-            if (s.reprogramadaDesdeId != null)
-              fila(
-                'Reprogramada desde',
-                '#${s.reprogramadaDesdeId}',
-                mono: true,
-              ),
-            if (s.reprogramadaAId != null)
-              fila('Reemplazada por', '#${s.reprogramadaAId}', mono: true),
-            if (s.movimientoId != null)
-              fila('Movimiento de saldo', '#${s.movimientoId}', mono: true),
-          ],
-        ),
+        InfoChipGrid(chips: datos),
+        if (s.motivoSolicitud != null || s.motivoResolucion != null) ...[
+          const SizedBox(height: AppSpacing.sm),
+          if (s.motivoSolicitud != null)
+            nota(Icons.chat_bubble_outline_rounded, s.motivoSolicitud!),
+          if (s.motivoResolucion != null)
+            nota(Icons.info_outline_rounded, s.motivoResolucion!),
+        ],
         if (acciones.alguna) ...[
           const SizedBox(height: AppSpacing.lg),
           Row(

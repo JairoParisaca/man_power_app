@@ -51,36 +51,40 @@ class EstadoSolicitudLabel extends StatelessWidget {
   }
 }
 
-/// Texto secundario: `1.5 días · VA · #25` / `1 día descontado · #18`.
-String detalleSolicitud(SolicitudVacaciones s, {bool folioPrimero = false}) {
-  final dias = switch (s.estado) {
-    EstadoSolicitud.aprobada when s.descuentaSaldo =>
-      '${Fmt.dias(s.cantidadDias)} ${s.cantidadDias == 1 ? 'descontado' : 'descontados'}',
-    EstadoSolicitud.pendiente =>
-      '${Fmt.dias(s.cantidadDias)} · ${s.tipoVacacionCodigo}',
-    _ => Fmt.dias(s.cantidadDias),
-  };
-  return folioPrimero
-      ? 'Solicitud ${s.folioVisible} · $dias'
-      : '$dias · ${s.folioVisible}';
-}
+/// Días en formato corto: `1d`, `0.5d`.
+String diasCortos(num n) => '${Fmt.number(n)}d';
 
-/// Contenido de una fila de solicitud: fechas, detalle y estado.
+/// Etiqueta corta del tipo: `VA`, o `MIGRADA` si viene del sistema anterior.
+String tipoCortoSolicitud(SolicitudVacaciones s) =>
+    s.origen == OrigenSolicitud.migrada
+    ? s.origen.codigo
+    : s.tipoVacacionCodigo;
+
+/// Fila compacta de solicitud: ícono de estado, fechas, `#486 · VA`, `1d` y
+/// chevron. Con [mostrarEstado] el subtítulo dice el estado (`#486 · Aprobada`).
 class SolicitudResumen extends StatelessWidget {
   const SolicitudResumen({
     super.key,
     required this.solicitud,
-    this.folioPrimero = false,
+    this.mostrarEstado = false,
+    this.chevron = true,
   });
 
   final SolicitudVacaciones solicitud;
-  final bool folioPrimero;
+  final bool mostrarEstado;
+  final bool chevron;
 
   @override
   Widget build(BuildContext context) {
     final variant = context.colors.onSurfaceVariant;
+    final (icon, color) = estiloEstadoSolicitud(context, solicitud.estado);
+    final subtitulo = mostrarEstado
+        ? solicitud.estado.etiqueta
+        : tipoCortoSolicitud(solicitud);
     return Row(
       children: [
+        Icon(icon, size: 22, color: color),
+        const SizedBox(width: AppSpacing.md),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -89,22 +93,22 @@ class SolicitudResumen extends StatelessWidget {
                 Fmt.dateRange(solicitud.fechaDesde, solicitud.fechaHasta),
                 style: context.text.titleMedium,
               ),
-              const SizedBox(height: AppSpacing.xs),
+              const SizedBox(height: 2),
               Text(
-                detalleSolicitud(solicitud, folioPrimero: folioPrimero),
-                style: context.text.bodyMedium?.copyWith(
-                  color: variant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+                '${solicitud.folioVisible} · $subtitulo',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.text.labelMedium?.copyWith(color: variant),
               ),
             ],
           ),
         ),
         const SizedBox(width: AppSpacing.md),
-        EstadoSolicitudLabel(
-          estado: solicitud.estado,
-          iconSize: folioPrimero ? 16 : 18,
-        ),
+        Text(diasCortos(solicitud.cantidadDias), style: context.mono(variant)),
+        if (chevron) ...[
+          const SizedBox(width: AppSpacing.xs),
+          Icon(Icons.chevron_right_rounded, size: 20, color: variant),
+        ],
       ],
     );
   }

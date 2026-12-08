@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:man_power_app/app/app.dart';
 import 'package:man_power_app/app/bootstrap.dart';
 import 'package:man_power_app/core/config/app_config.dart';
+import 'package:man_power_app/core/config/app_info.dart';
 import 'package:man_power_app/core/network/network_providers.dart';
+import 'package:man_power_app/core/notifications/local_notifications.dart';
 import 'package:man_power_app/core/storage/token_storage.dart';
 import 'package:man_power_app/core/utils/business_clock.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,9 +27,13 @@ Future<void> _pumpApp(WidgetTester tester) async {
         ...appOverrides(
           prefs: prefs,
           config: const AppConfig(apiBaseUrl: 'https://test.local/api'),
+          info: const AppInfo(version: '1.0.1', publisher: 'jairo.fpl'),
         ),
         apiTransportProvider.overrideWithValue(FakeApiBackend()),
         tokenStorageProvider.overrideWithValue(MemoryTokenStorage()),
+        localNotificationsProvider.overrideWithValue(
+          const SilentLocalNotifications(),
+        ),
       ],
       child: const KaisApp(),
     ),
@@ -64,7 +70,8 @@ void main() {
     expect(find.text('Hoy'), findsOneWidget);
     expect(find.text('Mariana García'), findsOneWidget);
     expect(find.text('Contabilidad · #1042'), findsOneWidget);
-    expect(find.text('Marca en el biométrico'), findsOneWidget);
+    expect(find.textContaining('Almuerzo 12:00 – 13:00'), findsOneWidget);
+    expect(find.text('Ent'), findsNWidgets(2));
     expect(find.text('07:30 – 16:30'), findsOneWidget);
 
     await tester.tap(find.text('Asistencias').last);
@@ -72,7 +79,7 @@ void main() {
     expect(find.text('Registros recientes'), findsOneWidget);
     await tester.tap(find.textContaining('Marcaciones ('));
     await tester.pumpAndSettle();
-    expect(find.text('Marcaciones brutas'), findsOneWidget);
+    expect(find.textContaining('Total: '), findsOneWidget);
     expect(find.text('Página 1 de 1'), findsOneWidget);
 
     await tester.tap(find.text('Vacaciones').last);
@@ -86,13 +93,13 @@ void main() {
     );
     expect(find.text('Adquisición anual'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Ver detalle ›'),
+      find.text('#25 · VA'),
       -300,
       scrollable: find.byType(Scrollable).last,
     );
 
     // Detalle de la solicitud pendiente.
-    await tester.tap(find.text('Ver detalle ›'));
+    await tester.tap(find.text('#25 · VA'));
     await tester.pumpAndSettle();
     expect(find.text('Detalle de solicitud'), findsOneWidget);
     expect(find.text('PENDIENTE'), findsOneWidget);
@@ -103,7 +110,8 @@ void main() {
     await tester.tap(find.text('Perfil').last);
     await tester.pumpAndSettle();
     expect(find.text('jairo.fpl'), findsOneWidget);
-    expect(find.text('Empleado móvil'), findsOneWidget);
+    expect(find.text('v1.0.1'), findsOneWidget);
+    expect(find.textContaining('Rol '), findsOneWidget);
   });
 
   testWidgets('el botón + abre el bottom sheet de vacaciones', (tester) async {
@@ -113,12 +121,52 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Solicitar vacaciones'));
     await tester.pumpAndSettle();
     expect(find.text('Enviar solicitud de vacaciones'), findsOneWidget);
-    expect(find.text('3 días'), findsOneWidget);
-    expect(find.text('Mañana (0.5)'), findsOneWidget);
+    // Por defecto: hoy (mar 8) y el siguiente día hábil (mié 9).
+    expect(find.text('2 días'), findsOneWidget);
+    expect(find.text('08/12/2026'), findsOneWidget);
+    expect(find.text('09/12/2026'), findsOneWidget);
 
-    await tester.tap(find.text('Mañana (0.5)'));
+    // Varios días: la jornada queda fija en completa.
+    expect(find.text('Jornada · varios días: completa'), findsOneWidget);
+    await tester.tap(find.text('Mañana (0.5)'), warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(find.text('2.5 días'), findsOneWidget);
+    expect(find.text('2 días'), findsOneWidget);
+
+    // Android: Primer día abre el selector de rango (las dos fechas juntas).
+    await tester.tap(find.text('Primer día'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DateRangePickerDialog), findsOneWidget);
+    // Muestra el rango actual (8 → 9 dic) ya marcado.
+    expect(
+      find.descendant(
+        of: find.byType(DateRangePickerDialog),
+        matching: find.textContaining('9 dic'),
+      ),
+      findsOneWidget,
+    );
+    // Vie 11 → mar 15: sábado y domingo no cuentan.
+    await tester.tap(find.text('11').first);
+    await tester.tap(find.text('15').first);
+    await tester.tap(find.text('Listo'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DateRangePickerDialog), findsNothing);
+    expect(find.text('11/12/2026'), findsOneWidget);
+    expect(find.text('15/12/2026'), findsOneWidget);
+    expect(find.text('3 días'), findsOneWidget);
+
+    // Un solo día (mismo inicio y fin): se puede elegir media jornada.
+    await tester.tap(find.text('Último día'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('16').first);
+    await tester.tap(find.text('16').first);
+    await tester.tap(find.text('Listo'));
+    await tester.pumpAndSettle();
+    expect(find.text('16/12/2026'), findsNWidgets(2));
+    expect(find.text('1 día'), findsOneWidget);
+    expect(find.text('Jornada'), findsOneWidget);
+    await tester.tap(find.text('Tarde (0.5)'));
+    await tester.pumpAndSettle();
+    expect(find.text('0.5 días'), findsOneWidget);
   });
 
   testWidgets('el interruptor cambia a modo oscuro', (tester) async {

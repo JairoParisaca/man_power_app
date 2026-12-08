@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/utils/business_clock.dart';
+import '../../../core/utils/dias_habiles.dart';
 import '../../../core/utils/json_reader.dart';
 
 // ── Enumeraciones ──────────────────────────────────────────────────────────
@@ -370,8 +371,9 @@ class SaldoVacaciones {
       anual <= 0 ? 0 : (disponibles / anual).clamp(0, 1).toDouble();
 }
 
-/// Días a enviar para el rango [inicio]–[fin]: todos completos salvo el
-/// último, que usa [jornadaUltimoDia].
+/// Días a enviar para el rango [inicio]–[fin]: solo de lunes a viernes
+/// (sábados y domingos no se piden ni se descuentan), todos completos salvo
+/// el último día hábil, que usa [jornadaUltimoDia].
 List<DiaSolicitud> diasDelRango(
   DateTime inicio,
   DateTime fin, {
@@ -380,12 +382,19 @@ List<DiaSolicitud> diasDelRango(
   final a = DateUtils.dateOnly(inicio);
   final b = DateUtils.dateOnly(fin);
   if (b.isBefore(a)) return const [];
-  final total = DateUtils.dateOnly(b).difference(a).inDays + 1;
-  return [
+  final total = b.difference(a).inDays + 1;
+  final habiles = [
     for (var i = 0; i < total; i++)
+      if (DateTime(a.year, a.month, a.day + i).esHabil)
+        DateTime(a.year, a.month, a.day + i),
+  ];
+  return [
+    for (final (i, fecha) in habiles.indexed)
       DiaSolicitud(
-        fecha: DateTime(a.year, a.month, a.day + i),
-        jornada: i == total - 1 ? jornadaUltimoDia : JornadaVacacion.completa,
+        fecha: fecha,
+        jornada: i == habiles.length - 1
+            ? jornadaUltimoDia
+            : JornadaVacacion.completa,
       ),
   ];
 }

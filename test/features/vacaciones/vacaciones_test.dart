@@ -14,6 +14,19 @@ void main() {
   });
 
   group('diasDelRango', () {
+    test('omite sábados y domingos', () {
+      // Vie 11 → mar 15 dic: 11, 14 y 15 (media jornada el último).
+      final dias = diasDelRango(
+        DateTime(2026, 12, 11),
+        DateTime(2026, 12, 15),
+        jornadaUltimoDia: JornadaVacacion.manana,
+      );
+      expect(dias.map((d) => d.fecha.day), [11, 14, 15]);
+      expect(dias.last.jornada, JornadaVacacion.manana);
+      expect(totalDias(dias), 2.5);
+    });
+
+
     test('todos completos salvo la jornada del último día', () {
       final dias = diasDelRango(
         DateTime(2026, 12, 28),
@@ -35,9 +48,10 @@ void main() {
     });
 
     test('cruza meses y rechaza rangos invertidos', () {
+      // Mié 30 dic → sáb 2 ene: el sábado no cuenta.
       expect(
         diasDelRango(DateTime(2026, 12, 30), DateTime(2027, 1, 2)),
-        hasLength(4),
+        hasLength(3),
       );
       expect(
         diasDelRango(DateTime(2026, 12, 10), DateTime(2026, 12, 9)),

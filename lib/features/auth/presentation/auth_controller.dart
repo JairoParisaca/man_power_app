@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/network/network_providers.dart';
+import '../../../core/notifications/local_notifications.dart';
+import '../../perfil/presentation/recordatorios_sync.dart';
 import '../data/api_auth_repository.dart';
 import '../domain/auth_repository.dart';
 import '../domain/usuario.dart';
@@ -65,6 +67,7 @@ class AuthController extends AsyncNotifier<Usuario?> {
       // El token local se borra igualmente.
     }
     await _limpiar();
+    await cancelarRecordatorios(ref.read(localNotificationsProvider));
     state = const AsyncData(null);
   }
 

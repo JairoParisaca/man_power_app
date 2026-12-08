@@ -1,0 +1,114 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:man_power_app/app/bootstrap.dart';
+import 'package:man_power_app/core/config/app_config.dart';
+import 'package:man_power_app/core/network/api_client.dart';
+import 'package:man_power_app/core/network/network_providers.dart';
+import 'package:man_power_app/core/notifications/local_notifications.dart';
+import 'package:man_power_app/core/storage/token_storage.dart';
+import 'package:man_power_app/core/utils/business_clock.dart';
+import 'package:man_power_app/features/asistencias/presentation/asistencias_providers.dart';
+import 'package:man_power_app/features/auth/data/api_auth_repository.dart';
+import 'package:man_power_app/features/perfil/presentation/perfil_providers.dart';
+import 'package:man_power_app/features/perfil/presentation/recordatorios_sync.dart';
+import 'package:man_power_app/features/vacaciones/presentation/vacaciones_providers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/fake_api_backend.dart';
+
+/// Registra lo que la app programa o muestra.
+class _Notificaciones implements LocalNotifications {
+  final programadas = <int, (int, TimeOfDay, String)>{};
+  final mostradas = <String>[];
+
+  @override
+  Future<bool> pedirPermiso() async => true;
+
+  @override
+  Future<void> programarSemanal({
+    required int id,
+    required int diaSemana,
+    required TimeOfDay hora,
+    required String titulo,
+    required String cuerpo,
+  }) async => programadas[id] = (diaSemana, hora, titulo);
+
+  @override
+  Future<void> mostrar({
+    required int id,
+    required String titulo,
+    required String cuerpo,
+  }) async => mostradas.add(titulo);
+
+  @override
+  Future<void> cancelar(int id) async => programadas.remove(id);
+}
+
+Future<void> _esperar() async {
+  for (var i = 0; i < 20; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+void main() {
+  test('programa entrada y almuerzo y avisa cambios de vacaciones', () async {
+    BusinessClock.nowUtc = () => DateTime.utc(2026, 12, 8, 15);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final backend = FakeApiBackend(latency: Duration.zero);
+    final notis = _Notificaciones();
+    final container = ProviderContainer(
+      overrides: [
+        ...appOverrides(
+          prefs: prefs,
+          config: const AppConfig(apiBaseUrl: 'https://test.local/api'),
+        ),
+        apiTransportProvider.overrideWithValue(backend),
+        tokenStorageProvider.overrideWithValue(MemoryTokenStorage()),
+        localNotificationsProvider.overrideWithValue(notis),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sesion = await ApiAuthRepository(
+      ApiClient(transport: backend, token: () => null),
+    ).signIn(username: 'mgarcia', password: 'secreto');
+    container.read(sessionTokenProvider.notifier).set(sesion.accessToken);
+
+    container.listen(recordatoriosSyncProvider, (_, _) {});
+    await container.read(tramosReferenciaProvider.future);
+    await container.read(recordatoriosProvider.future);
+    await container.read(vacacionesProvider.future);
+    await _esperar();
+
+    // Entrada 07:30 → aviso 07:25 de lunes a viernes; almuerzo apagado.
+    final entradas = notis.programadas.values
+        .where((p) => p.$3.startsWith('Tu jornada'))
+        .toList();
+    expect(entradas.map((p) => p.$1), [1, 2, 3, 4, 5]);
+    expect(entradas.first.$2, const TimeOfDay(hour: 7, minute: 25));
+    expect(
+      notis.programadas.values.where((p) => p.$3 == 'Hora de almuerzo'),
+      isEmpty,
+    );
+
+    await container
+        .read(recordatoriosProvider.notifier)
+        .actualizar((r) => r.copyWith(almuerzo: true));
+    await _esperar();
+    final almuerzos = notis.programadas.values
+        .where((p) => p.$3 == 'Hora de almuerzo')
+        .toList();
+    expect(almuerzos, hasLength(5));
+    expect(almuerzos.first.$2, const TimeOfDay(hour: 12, minute: 0));
+
+    // La primera carga solo guarda los estados; un cambio posterior avisa.
+    expect(notis.mostradas, isEmpty);
+    await container
+        .read(vacacionesProvider.notifier)
+        .anularSolicitud(25, motivo: 'Cambio de planes');
+    await _esperar();
+    expect(notis.mostradas, ['Solicitud #25 anulada']);
+  });
+}

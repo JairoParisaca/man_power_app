@@ -6,6 +6,7 @@ import '../../../app/router/app_routes.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
 import '../../../core/utils/business_clock.dart';
+import '../../../core/utils/dias_habiles.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../shared/presentation/async_value_view.dart';
@@ -62,7 +63,7 @@ class InicioPage extends ConsumerWidget {
         : ('$marcaciones marcaciones hoy', Icons.check_circle_outline_rounded);
   }
   for (final t in tramos) {
-    final nombre = t.nombre.toLowerCase();
+    final nombre = etiquetaTramo(t);
     if (t.entradaRegistrada == null) {
       return (
         'Entrada $nombre pendiente',
@@ -83,6 +84,9 @@ class _JornadaHoySection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final jornada = ref.watch(jornadaHoyProvider);
     final marcaciones = ref.watch(marcacionesHoyProvider);
+    // Plantilla mientras la API no calcula los tramos de hoy.
+    final plantilla =
+        ref.watch(tramosReferenciaProvider).value ?? const <TramoJornada>[];
     final colors = context.colors;
     final variant = colors.onSurfaceVariant;
 
@@ -105,131 +109,102 @@ class _JornadaHoySection extends ConsumerWidget {
             final salida = dia?.salidaEsperada;
             final tramos = dia?.tramos ?? const <TramoJornada>[];
 
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          AnimatedSwitcher(
-                            duration: AppMotion.stateChange,
-                            child: StatusLabel(
-                              key: ValueKey(estado),
-                              label: estado,
-                              icon: icono,
-                              color: colors.primary,
-                              iconSize: 16,
+            final pausa = pausaEntreTramos(
+              tramos.isNotEmpty ? tramos : plantilla,
+            );
+            final dispositivo = marcas.isEmpty ? null : marcas.first.dispositivo;
+            final contexto = [
+              dispositivo ?? dia?.horarioNombre ?? 'Sin horario asignado',
+              if (pausa != null)
+                'Almuerzo ${Fmt.timeRange(pausa.$1, pausa.$2)}',
+            ].join(' · ');
+
+            return TapScale(
+              onTap: dia == null
+                  ? null
+                  : () => showDetalleJornadaSheet(context, dia),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AnimatedSwitcher(
+                              duration: AppMotion.stateChange,
+                              child: StatusLabel(
+                                key: ValueKey(estado),
+                                label: estado,
+                                icon: icono,
+                                color: colors.primary,
+                                iconSize: 16,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Text(
-                            (entrada == null || salida == null)
-                                ? 'Sin horario'
-                                : Fmt.timeRange(entrada, salida),
-                            style: context.text.displayMedium?.copyWith(
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
+                            const SizedBox(height: AppSpacing.xs),
+                            Text(
+                              (entrada == null || salida == null)
+                                  ? 'Sin horario'
+                                  : Fmt.timeRange(entrada, salida),
+                              style: context.text.displayMedium?.copyWith(
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.xs),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.fingerprint_rounded,
+                                  size: 16,
+                                  color: variant,
+                                ),
+                                const SizedBox(width: AppSpacing.xs),
+                                Expanded(
+                                  child: Text(
+                                    contexto,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.text.bodyMedium?.copyWith(
+                                      color: variant,
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Text(
-                            [
-                              ?dia?.horarioNombre,
-                              for (final t in tramos)
-                                '${t.nombre} ${Fmt.timeRange(t.inicioEsperado, t.finEsperado, sep: '–')}',
-                            ].join(' · '),
-                            style: context.text.bodyMedium?.copyWith(
-                              color: variant,
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    Icon(
-                      Icons.schedule_rounded,
-                      size: 24,
-                      color: colors.primary,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.md),
-                const Divider(),
-                const SizedBox(height: AppSpacing.md),
-                if (tramos.isNotEmpty)
-                  TramosDelDia(tramos: tramos)
-                else
-                  Text(
-                    marcas.isEmpty
-                        ? 'Aún no hay marcaciones registradas hoy.'
-                        : marcas.reversed
-                              .map((m) => Fmt.clock(m.fecha))
-                              .join(' · '),
-                    style: context.mono(variant),
+                      const SizedBox(width: AppSpacing.sm),
+                      Icon(
+                        Icons.schedule_rounded,
+                        size: 24,
+                        color: colors.primary,
+                      ),
+                    ],
                   ),
-                const SizedBox(height: AppSpacing.md),
-                _MarcacionBiometrico(marcas: marcas, dia: dia),
-              ],
+                  const SizedBox(height: AppSpacing.lg),
+                  if (tramos.isNotEmpty)
+                    MarcasEnPildoras.deTramos(tramos)
+                  else if (marcas.isNotEmpty || plantilla.isNotEmpty)
+                    MarcasEnPildoras.deMarcas(
+                      [for (final m in marcas.reversed) m.fecha],
+                      plantilla.isEmpty ? 2 : plantilla.length,
+                    )
+                  else
+                    Text(
+                      'Aún no hay marcaciones registradas hoy.',
+                      style: context.mono(variant),
+                    ),
+                ],
+              ),
             );
           },
         ),
       ],
-    );
-  }
-}
-
-/// Las marcas se registran en el biométrico; aquí solo se informa la última.
-class _MarcacionBiometrico extends StatelessWidget {
-  const _MarcacionBiometrico({required this.marcas, required this.dia});
-
-  final List<Marcacion> marcas;
-  final DiaAsistencia? dia;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final ultima = marcas.isEmpty ? null : marcas.first;
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.lg,
-        vertical: AppSpacing.md,
-      ),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: AppRadius.lgAll,
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.fingerprint_rounded, color: colors.primary),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Marca en el biométrico', style: context.text.titleSmall),
-                CaptionText(
-                  ultima == null
-                      ? 'Sin marcaciones hoy'
-                      : 'Última ${Fmt.clock(ultima.fecha)} · '
-                            '${ultima.dispositivo ?? 'Dispositivo'} · '
-                            '${marcas.length} hoy',
-                ),
-              ],
-            ),
-          ),
-          if (dia != null)
-            LinkButton(
-              label: 'Detalle',
-              small: true,
-              onPressed: () => showDetalleJornadaSheet(context, dia!),
-            ),
-        ],
-      ),
     );
   }
 }
@@ -311,7 +286,7 @@ class _VacacionesSection extends ConsumerWidget {
                       ),
                       child: SolicitudResumen(
                         solicitud: ultima,
-                        folioPrimero: true,
+                        mostrarEstado: true,
                       ),
                     ),
                   ),
@@ -337,7 +312,6 @@ class _AsistenciasRecientesSection extends ConsumerWidget {
     final reporte = ref.watch(
       reporteAsistenciasProvider(ref.watch(periodoRecienteProvider)),
     );
-    final variant = context.colors.onSurfaceVariant;
     final hoy = BusinessClock.today();
 
     return Column(
@@ -359,7 +333,9 @@ class _AsistenciasRecientesSection extends ConsumerWidget {
             final recientes = r.diasRecientes
                 .where(
                   (d) =>
-                      d.tramos.isNotEmpty && !DateUtils.isSameDay(d.fecha, hoy),
+                      d.fecha.esHabil &&
+                      d.tramos.isNotEmpty &&
+                      !DateUtils.isSameDay(d.fecha, hoy),
                 )
                 .take(_maximo)
                 .toList();
@@ -394,10 +370,7 @@ class _AsistenciasRecientesSection extends ConsumerWidget {
                             ],
                           ),
                           const SizedBox(height: AppSpacing.xs),
-                          Text(
-                            rangoTramos(d.tramos),
-                            style: context.mono(variant),
-                          ),
+                          TramosCompactos(tramos: d.tramos),
                         ],
                       ),
                     ),

@@ -4,7 +4,24 @@ import '../../../../core/widgets/status_label.dart';
 import '../../../../shared/presentation/tono_estado_style.dart';
 import '../../domain/asistencia.dart';
 
-/// Etiqueta de estado de una jornada ("A tiempo", "Retardo", "Sin calcular").
+/// Ícono propio de cada estado de jornada (cae al del tono si no tiene).
+IconData iconoEstadoAsistencia(EstadoAsistencia e) => switch (e) {
+  EstadoAsistencia.enCurso => Icons.pending_outlined,
+  EstadoAsistencia.completa ||
+  EstadoAsistencia.regularizada => Icons.check_circle_outline_rounded,
+  EstadoAsistencia.conAtraso => Icons.schedule_rounded,
+  EstadoAsistencia.salidaAnticipada => Icons.logout_rounded,
+  EstadoAsistencia.marcacionIncompleta ||
+  EstadoAsistencia.conIncidencias ||
+  EstadoAsistencia.parcialmenteJustificada => Icons.warning_amber_rounded,
+  EstadoAsistencia.ausencia => Icons.event_busy_rounded,
+  EstadoAsistencia.vacacion => Icons.beach_access_outlined,
+  EstadoAsistencia.feriado => Icons.celebration_outlined,
+  EstadoAsistencia.diaLibre => Icons.weekend_outlined,
+  _ => e.tono.icon,
+};
+
+/// Etiqueta de estado de una jornada ("A tiempo", "Retardo", "Día libre").
 class EstadoAsistenciaLabel extends StatelessWidget {
   const EstadoAsistenciaLabel({
     super.key,
@@ -17,11 +34,10 @@ class EstadoAsistenciaLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tono = dia.estado.tono;
     return StatusLabel(
       label: dia.etiquetaEstado,
-      icon: tono.icon,
-      color: tono.color(context),
+      icon: iconoEstadoAsistencia(dia.estado),
+      color: dia.estado.tono.color(context),
       iconSize: iconSize,
     );
   }

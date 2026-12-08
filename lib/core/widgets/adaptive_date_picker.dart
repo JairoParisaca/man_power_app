@@ -11,6 +11,14 @@ Future<DateTime?> showAdaptiveDatePicker({
   required DateTime initialDate,
   required DateTime firstDate,
   required DateTime lastDate,
+
+  /// Días que se pueden elegir (p. ej. solo hábiles). En iOS, si la rueda
+  /// queda en un día no permitido, se toma el siguiente que sí lo esté.
+  bool Function(DateTime)? selectableDayPredicate,
+
+  /// Título del selector (p. ej. "Primer día").
+  String? helpText,
+  String confirmText = 'Listo',
 }) async {
   final platform = Theme.of(context).platform;
   if (platform != TargetPlatform.iOS && platform != TargetPlatform.macOS) {
@@ -19,6 +27,10 @@ Future<DateTime?> showAdaptiveDatePicker({
       initialDate: initialDate,
       firstDate: firstDate,
       lastDate: lastDate,
+      selectableDayPredicate: selectableDayPredicate,
+      helpText: helpText,
+      confirmText: confirmText,
+      cancelText: 'Cancelar',
     );
   }
 
@@ -45,10 +57,27 @@ Future<DateTime?> showAdaptiveDatePicker({
                       style: TextStyle(color: colors.onSurfaceVariant),
                     ),
                   ),
+                  if (helpText != null)
+                    Flexible(
+                      child: Text(
+                        helpText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: ctx.text.titleSmall,
+                      ),
+                    ),
                   CupertinoButton(
-                    onPressed: () => Navigator.of(ctx).pop(selected),
+                    onPressed: () {
+                      var d = selected;
+                      while (selectableDayPredicate != null &&
+                          !selectableDayPredicate(d) &&
+                          d.isBefore(lastDate)) {
+                        d = DateTime(d.year, d.month, d.day + 1);
+                      }
+                      Navigator.of(ctx).pop(d);
+                    },
                     child: Text(
-                      'Listo',
+                      confirmText,
                       style: TextStyle(
                         color: colors.primary,
                         fontWeight: FontWeight.w600,
@@ -76,3 +105,4 @@ Future<DateTime?> showAdaptiveDatePicker({
     },
   );
 }
+

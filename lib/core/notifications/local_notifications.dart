@@ -1,0 +1,191 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:timezone/data/latest_10y.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
+
+import '../utils/business_clock.dart';
+
+/// Notificaciones locales del dispositivo (recordatorios). Las horas se
+/// interpretan en la zona del negocio ([BusinessClock.zona]), sin importar la
+/// zona configurada en el teléfono.
+abstract interface class LocalNotifications {
+  /// Pide permiso al sistema (Android 13+ / iOS). `true` si se concedió.
+  Future<bool> pedirPermiso();
+
+  /// Repite cada semana el [diaSemana] (1 = lunes) a la [hora] indicada.
+  Future<void> programarSemanal({
+    required int id,
+    required int diaSemana,
+    required TimeOfDay hora,
+    required String titulo,
+    required String cuerpo,
+  });
+
+  /// Muestra una notificación ahora.
+  Future<void> mostrar({
+    required int id,
+    required String titulo,
+    required String cuerpo,
+  });
+
+  Future<void> cancelar(int id);
+}
+
+/// Implementación con `flutter_local_notifications`.
+class PluginLocalNotifications implements LocalNotifications {
+  PluginLocalNotifications([FlutterLocalNotificationsPlugin? plugin])
+    : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+
+  final FlutterLocalNotificationsPlugin _plugin;
+  Future<void>? _inicio;
+  late tz.Location _zona;
+
+  static const _canal = AndroidNotificationDetails(
+    'recordatorios',
+    'Recordatorios',
+    channelDescription: 'Entrada, almuerzo y estado de tus vacaciones.',
+    importance: Importance.high,
+    priority: Priority.high,
+    icon: 'ic_notification',
+    color: Color(0xFF003527),
+  );
+  static const _detalles = NotificationDetails(
+    android: _canal,
+    iOS: DarwinNotificationDetails(),
+  );
+
+  Future<void> _iniciar() => _inicio ??= () async {
+    tz_data.initializeTimeZones();
+    _zona = tz.getLocation(BusinessClock.zona);
+    await _plugin.initialize(
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('ic_notification'),
+        iOS: DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        ),
+      ),
+    );
+  }();
+
+  @override
+  Future<bool> pedirPermiso() async {
+    await _iniciar();
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (android != null) {
+      return await android.requestNotificationsPermission() ?? true;
+    }
+    final ios = _plugin
+        .resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin
+        >();
+    return await ios?.requestPermissions(
+          alert: true,
+          badge: true,
+          sound: true,
+        ) ??
+        false;
+  }
+
+  @override
+  Future<void> programarSemanal({
+    required int id,
+    required int diaSemana,
+    required TimeOfDay hora,
+    required String titulo,
+    required String cuerpo,
+  }) async {
+    await _iniciar();
+    final ahora = tz.TZDateTime.now(_zona);
+    var fecha = tz.TZDateTime(
+      _zona,
+      ahora.year,
+      ahora.month,
+      ahora.day,
+      hora.hour,
+      hora.minute,
+    );
+    while (fecha.weekday != diaSemana || !fecha.isAfter(ahora)) {
+      fecha = fecha.add(const Duration(days: 1));
+    }
+    await _plugin.zonedSchedule(
+      id: id,
+      scheduledDate: fecha,
+      notificationDetails: _detalles,
+      androidScheduleMode: await _modoAndroid(),
+      title: titulo,
+      body: cuerpo,
+      matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+    );
+  }
+
+  /// Exacto si el sistema lo permite (un aviso de entrada no sirve con horas
+  /// de retraso); si no, inexacto (Android 14+ sin permiso de alarmas).
+  Future<AndroidScheduleMode> _modoAndroid() async {
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    final exacto = await android?.canScheduleExactNotifications() ?? true;
+    return exacto
+        ? AndroidScheduleMode.exactAllowWhileIdle
+        : AndroidScheduleMode.inexactAllowWhileIdle;
+  }
+
+  @override
+  Future<void> mostrar({
+    required int id,
+    required String titulo,
+    required String cuerpo,
+  }) async {
+    await _iniciar();
+    await _plugin.show(
+      id: id,
+      title: titulo,
+      body: cuerpo,
+      notificationDetails: _detalles,
+    );
+  }
+
+  @override
+  Future<void> cancelar(int id) async {
+    await _iniciar();
+    await _plugin.cancel(id: id);
+  }
+}
+
+/// No hace nada (pruebas y plataformas sin notificaciones).
+class SilentLocalNotifications implements LocalNotifications {
+  const SilentLocalNotifications();
+
+  @override
+  Future<bool> pedirPermiso() async => true;
+
+  @override
+  Future<void> programarSemanal({
+    required int id,
+    required int diaSemana,
+    required TimeOfDay hora,
+    required String titulo,
+    required String cuerpo,
+  }) async {}
+
+  @override
+  Future<void> mostrar({
+    required int id,
+    required String titulo,
+    required String cuerpo,
+  }) async {}
+
+  @override
+  Future<void> cancelar(int id) async {}
+}
+
+final localNotificationsProvider = Provider<LocalNotifications>(
+  (ref) => PluginLocalNotifications(),
+);

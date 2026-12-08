@@ -9,6 +9,9 @@ import 'package:flutter/material.dart';
 abstract final class BusinessClock {
   static const Duration utcOffset = Duration(hours: -4);
 
+  /// Identificador IANA de la zona del negocio.
+  static const String zona = 'America/La_Paz';
+
   /// Reloj inyectable para pruebas.
   static DateTime Function() nowUtc = () => DateTime.now().toUtc();
 

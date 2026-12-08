@@ -6,6 +6,8 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../../shared/presentation/tono_estado_style.dart';
 import '../../domain/asistencia.dart';
+import 'estado_asistencia_label.dart';
+import 'tramos_del_dia.dart';
 
 /// Abre el detalle completo de una jornada.
 Future<void> showDetalleJornadaSheet(BuildContext context, DiaAsistencia dia) =>
@@ -14,7 +16,8 @@ Future<void> showDetalleJornadaSheet(BuildContext context, DiaAsistencia dia) =>
       builder: (_) => DetalleJornadaSheet(dia: dia),
     );
 
-/// Detalle de una jornada: horario, minutos, tramos y observaciones.
+/// Detalle de una jornada: tiempo trabajado, datos clave en rejilla, tramos
+/// con ícono y observaciones.
 class DetalleJornadaSheet extends StatelessWidget {
   const DetalleJornadaSheet({super.key, required this.dia});
 
@@ -24,36 +27,67 @@ class DetalleJornadaSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final variant = colors.onSurfaceVariant;
-    final tono = dia.estado.tono;
 
     String min(int? m) => m == null ? '—' : Fmt.minutes(m);
     String hora(TimeOfDay? t) => t == null ? '—' : Fmt.time(t);
-    String instante(DateTime? d) => d == null ? '—' : Fmt.clock(d);
+    String instante(DateTime? d) => d == null ? '--:--' : Fmt.clock(d);
+    final atraso = dia.minutosAtraso ?? 0;
+    final anticipada = dia.minutosSalidaAnticipada ?? 0;
+    final horario = dia.horarioNombre == null
+        ? 'Sin horario asignado'
+        : dia.horarioNombre![0].toUpperCase() + dia.horarioNombre!.substring(1);
 
-    Widget fila(String etiqueta, String valor, {Color? color}) => Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.lg,
-        vertical: AppSpacing.sm,
+    final datos = [
+      InfoChip(
+        icon: Icons.login_rounded,
+        label: 'Entrada · Esp. ${hora(dia.entradaEsperada)}',
+        value: instante(dia.entradaRegistrada),
+        mono: true,
+        valueColor: atraso > 0 ? colors.error : null,
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              etiqueta,
-              style: context.text.bodyMedium?.copyWith(color: variant),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Text(valor, style: context.mono(color ?? colors.onSurface)),
-        ],
+      InfoChip(
+        icon: Icons.logout_rounded,
+        label: 'Salida · Esp. ${hora(dia.salidaEsperada)}',
+        value: instante(dia.salidaRegistrada),
+        mono: true,
+        valueColor: anticipada > 0 ? colors.error : null,
       ),
-    );
+      InfoChip(
+        icon: Icons.schedule_rounded,
+        label: 'Atraso',
+        value: min(dia.minutosAtraso),
+        mono: true,
+        valueColor: atraso > 0 ? colors.error : null,
+      ),
+      InfoChip(
+        icon: Icons.hourglass_top_rounded,
+        label: 'Exigibles',
+        value: min(dia.minutosExigibles),
+        mono: true,
+      ),
+      InfoChip(
+        icon: Icons.fingerprint_rounded,
+        label: 'Marcaciones',
+        value: dia.cantidadMarcaciones == null
+            ? '—'
+            : '${dia.cantidadMarcaciones} · BO',
+        mono: true,
+      ),
+      InfoChip(
+        icon: Icons.verified_user_outlined,
+        label: 'Anticip. / Just.',
+        value:
+            '${min(dia.minutosSalidaAnticipada)} · '
+            '${min(dia.minutosJustificados)}',
+        mono: true,
+        valueColor: anticipada > 0 ? colors.error : null,
+      ),
+    ];
 
     return BottomSheetLayout(
       title: Fmt.longDay(dia.fecha),
       subtitle: Text(
-        '${dia.horarioNombre ?? 'Sin horario asignado'} · '
-        '${Fmt.date(dia.fecha)}',
+        '$horario · ${Fmt.date(dia.fecha)}',
         style: context.text.labelMedium?.copyWith(color: variant),
       ),
       children: [
@@ -68,117 +102,36 @@ class DetalleJornadaSheet extends StatelessWidget {
                 ),
               ),
             ),
-            StatusLabel(
-              label: dia.etiquetaEstado,
-              icon: tono.icon,
-              color: tono.color(context),
-            ),
+            EstadoAsistenciaLabel(dia: dia),
           ],
         ),
-        const CaptionText('Tiempo trabajado'),
-        const SizedBox(height: AppSpacing.lg),
-        GroupedList(
-          header: 'Horario',
-          children: [
-            fila('Entrada esperada', hora(dia.entradaEsperada)),
-            fila('Salida esperada', hora(dia.salidaEsperada)),
-            fila('Entrada registrada (BO)', instante(dia.entradaRegistrada)),
-            fila('Salida registrada (BO)', instante(dia.salidaRegistrada)),
-            fila(
-              'Marcaciones',
-              dia.cantidadMarcaciones == null
-                  ? '—'
-                  : '${dia.cantidadMarcaciones}',
-            ),
-          ],
+        Text(
+          'Tiempo trabajado',
+          style: context.text.bodyMedium?.copyWith(color: variant),
         ),
         const SizedBox(height: AppSpacing.lg),
-        GroupedList(
-          header: 'Minutos',
-          children: [
-            fila('Exigibles', min(dia.minutosExigibles)),
-            fila(
-              'Atraso',
-              min(dia.minutosAtraso),
-              color: (dia.minutosAtraso ?? 0) > 0 ? colors.error : null,
-            ),
-            fila(
-              'Salida anticipada',
-              min(dia.minutosSalidaAnticipada),
-              color: (dia.minutosSalidaAnticipada ?? 0) > 0
-                  ? colors.error
-                  : null,
-            ),
-            fila('Justificados', min(dia.minutosJustificados)),
-          ],
-        ),
+        InfoChipGrid(chips: datos),
         if (dia.tramos.isNotEmpty) ...[
           const SizedBox(height: AppSpacing.lg),
           GroupedList(
             header: 'Tramos (${dia.tramos.length})',
             children: [
-              for (final t in dia.tramos)
-                Padding(
-                  padding: AppSpacing.groupedRow,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${t.numero}. ${t.nombre}',
-                              style: context.text.titleMedium,
-                            ),
-                            Text(
-                              'Esperado ${Fmt.timeRange(t.inicioEsperado, t.finEsperado, sep: '–')} · '
-                              'Registrado ${Fmt.time(t.entradaRegistrada)}–${Fmt.time(t.salidaRegistrada)}',
-                              style: context.text.labelMedium?.copyWith(
-                                color: variant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              '${Fmt.minutes(t.minutosTrabajados)} de ${Fmt.minutes(t.minutosEsperados)}'
-                              '${t.minutosAtraso > 0 ? ' · ${t.minutosAtraso} min atraso' : ''}'
-                              '${t.minutosSalidaAnticipada > 0 ? ' · ${t.minutosSalidaAnticipada} min antes' : ''}',
-                              style: context.text.labelMedium?.copyWith(
-                                color: variant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      StatusLabel(
-                        label: t.estado == EstadoTramo.desconocido
-                            ? '—'
-                            : t.estado.etiqueta,
-                        icon: t.estado.tono.icon,
-                        color: t.estado.tono.color(context),
-                        iconSize: 16,
-                      ),
-                    ],
-                  ),
-                ),
+              for (final (i, t) in dia.tramos.indexed) _TramoFila(i, t),
             ],
           ),
         ],
-        if (dia.observaciones.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.lg),
-          GroupedList(
-            header: 'Observaciones',
-            children: [
-              for (final o in dia.observaciones)
-                Padding(
-                  padding: AppSpacing.groupedRow,
-                  child: Text(o, style: context.text.bodyMedium),
-                ),
-            ],
+        for (final o in dia.observaciones)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.md),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.chat_bubble_outline_rounded, size: 18, color: variant),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: Text(o, style: context.text.bodyMedium)),
+              ],
+            ),
           ),
-        ],
         if (dia.estado == EstadoAsistencia.sinCalcular) ...[
           const SizedBox(height: AppSpacing.lg),
           const CaptionText(
@@ -186,6 +139,82 @@ class DetalleJornadaSheet extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Tramo: ícono, nombre corto, marcas, esperado · trabajado y estado.
+class _TramoFila extends StatelessWidget {
+  const _TramoFila(this.indice, this.tramo);
+
+  final int indice;
+  final TramoJornada tramo;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final variant = colors.onSurfaceVariant;
+    final t = tramo;
+    final nombre = etiquetaTramo(t);
+
+    final Widget estado;
+    if (t.minutosAtraso > 0 || t.minutosSalidaAnticipada > 0) {
+      estado = Text(
+        t.minutosAtraso > 0
+            ? '${t.minutosAtraso}m atraso'
+            : '${t.minutosSalidaAnticipada}m antes',
+        style: context.text.labelMedium?.copyWith(color: colors.error),
+      );
+    } else {
+      estado = StatusLabel(
+        label: t.estado == EstadoTramo.desconocido ? '—' : t.estado.etiqueta,
+        icon: t.estado.tono.icon,
+        color: t.estado.tono.color(context),
+        iconSize: 16,
+      );
+    }
+
+    return Padding(
+      padding: AppSpacing.groupedRow,
+      child: Row(
+        children: [
+          Icon(iconoTramo(indice), size: 20, color: colors.primary),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        nombre[0].toUpperCase() + nombre.substring(1),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.titleMedium,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Text(
+                      '${Fmt.time(t.entradaRegistrada)} → '
+                      '${Fmt.time(t.salidaRegistrada)}',
+                      style: context.mono(colors.onSurface),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Esp. ${Fmt.timeRange(t.inicioEsperado, t.finEsperado, sep: '–')}'
+                  ' · ${Fmt.minutes(t.minutosTrabajados)}',
+                  style: context.text.labelSmall?.copyWith(color: variant),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          estado,
+        ],
+      ),
     );
   }
 }

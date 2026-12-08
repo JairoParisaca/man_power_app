@@ -5,6 +5,7 @@ import '../../../core/errors/app_exception.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
 import '../../../core/utils/business_clock.dart';
+import '../../../core/utils/dias_habiles.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../auth/domain/usuario.dart';
@@ -62,15 +63,20 @@ class _SolicitarVacacionesSheetState
 
   bool get _motivoObligatorio => widget.modo == ModoSolicitud.reprogramar;
 
-  DateTime get _manana => DateTime(_hoy.year, _hoy.month, _hoy.day + 1);
+  /// Primer día que se puede pedir: hoy, o el lunes si hoy es fin de semana.
+  DateTime get _primerDia => _hoy.habilSiguiente;
 
   @override
   void initState() {
     super.initState();
     final s = widget.solicitud;
     if (s != null) {
-      _inicio = s.fechaDesde.isAfter(_hoy) ? s.fechaDesde : _manana;
-      _fin = s.fechaHasta.isBefore(_inicio) ? _inicio : s.fechaHasta;
+      _inicio = s.fechaDesde.isAfter(_hoy)
+          ? s.fechaDesde.habilSiguiente
+          : _primerDia;
+      _fin = s.fechaHasta.isBefore(_inicio)
+          ? _inicio
+          : _ultimoHabilHasta(s.fechaHasta);
       _jornadaFinal = s.dias.isEmpty
           ? JornadaVacacion.completa
           : s.dias.last.jornada;
@@ -78,11 +84,22 @@ class _SolicitarVacacionesSheetState
         text: widget.modo == ModoSolicitud.editar ? s.motivoSolicitud : '',
       );
     } else {
-      _inicio = DateTime(_hoy.year, _hoy.month, _hoy.day + 14);
-      _fin = DateTime(_inicio.year, _inicio.month, _inicio.day + 2);
+      // Por defecto: hoy y el siguiente día hábil.
+      _inicio = _primerDia;
+      _fin = _inicio.sumarHabiles(1);
       _jornadaFinal = JornadaVacacion.completa;
       _motivo = TextEditingController();
     }
+    _fijarJornadaSiVariosDias();
+  }
+
+  /// [d] si es hábil; si no, el viernes anterior (sin bajar de [_inicio]).
+  DateTime _ultimoHabilHasta(DateTime d) {
+    var r = DateTime(d.year, d.month, d.day);
+    while (r.esFinDeSemana && r.isAfter(_inicio)) {
+      r = DateTime(r.year, r.month, r.day - 1);
+    }
+    return r;
   }
 
   @override
@@ -91,23 +108,87 @@ class _SolicitarVacacionesSheetState
     super.dispose();
   }
 
-  Future<void> _elegirFecha({required bool esInicio}) async {
-    final elegida = await showAdaptiveDatePicker(
+  /// Selector nativo de fecha (calendario en Android, rueda en iOS).
+  /// Sábados y domingos no se pueden elegir.
+  Future<DateTime?> _fecha({
+    required String titulo,
+    required DateTime inicial,
+    required DateTime desde,
+  }) => showAdaptiveDatePicker(
+    context: context,
+    initialDate: inicial.isBefore(desde) ? desde : inicial,
+    firstDate: desde,
+    lastDate: DateTime(_hoy.year + 1, 12, 31),
+    helpText: titulo,
+    selectableDayPredicate: (d) => d.esHabil,
+  );
+
+  /// En Android el sistema ofrece un selector de rango (pantalla completa):
+  /// las dos fechas se eligen en el mismo calendario. iOS no tiene selector
+  /// de rango nativo, así que allí se usan dos ruedas seguidas.
+  bool get _conSelectorDeRango {
+    final p = Theme.of(context).platform;
+    return p != TargetPlatform.iOS && p != TargetPlatform.macOS;
+  }
+
+  Future<void> _elegirRango() async {
+    final rango = await showDateRangePicker(
       context: context,
-      initialDate: esInicio ? _inicio : _fin,
-      firstDate: esInicio ? _manana : _inicio,
+      initialDateRange: DateTimeRange(start: _inicio, end: _fin),
+      firstDate: _primerDia,
       lastDate: DateTime(_hoy.year + 1, 12, 31),
+      helpText: 'Primer y último día',
+      saveText: 'Listo',
+      cancelText: 'Cancelar',
+      // Sábados y domingos no se piden.
+      selectableDayPredicate: (d, _, _) => d.esHabil,
     );
-    if (elegida == null || !mounted) return;
+    if (rango == null || !mounted) return;
     setState(() {
       _errorEnvio = null;
-      if (esInicio) {
-        _inicio = elegida;
-        if (_fin.isBefore(_inicio)) _fin = _inicio;
-      } else {
-        _fin = elegida;
-      }
+      _inicio = DateUtils.dateOnly(rango.start);
+      _fin = DateUtils.dateOnly(rango.end);
+      _fijarJornadaSiVariosDias();
     });
+  }
+
+  /// iOS: "Primer día" pide las dos fechas seguidas: primero el inicio y, al
+  /// confirmarlo, el último día. Cancelar el segundo conserva el inicio.
+  Future<void> _elegirPrimerDia() async {
+    final inicio = await _fecha(
+      titulo: 'Primer día',
+      inicial: _inicio,
+      desde: _primerDia,
+    );
+    if (inicio == null || !mounted) return;
+    setState(() {
+      _errorEnvio = null;
+      _inicio = DateUtils.dateOnly(inicio);
+      if (_fin.isBefore(_inicio)) _fin = _inicio;
+    });
+    await _elegirUltimoDia();
+    if (mounted) setState(_fijarJornadaSiVariosDias);
+  }
+
+  Future<void> _elegirUltimoDia() async {
+    final fin = await _fecha(
+      titulo: 'Último día',
+      inicial: _fin,
+      desde: _inicio,
+    );
+    if (fin == null || !mounted) return;
+    setState(() {
+      _errorEnvio = null;
+      _fin = DateUtils.dateOnly(fin);
+      _fijarJornadaSiVariosDias();
+    });
+  }
+
+  /// Media jornada solo para un día: con varios días queda en completa.
+  void _fijarJornadaSiVariosDias() {
+    if (diasDelRango(_inicio, _fin).length > 1) {
+      _jornadaFinal = JornadaVacacion.completa;
+    }
   }
 
   Future<void> _enviar(List<DiaSolicitud> dias) async {
@@ -176,7 +257,10 @@ class _SolicitarVacacionesSheetState
     final liberados = original?.diasComprometidos ?? 0;
     final disponibles = (saldo?.disponibles ?? 0) + liberados;
 
-    final dias = diasDelRango(_inicio, _fin, jornadaUltimoDia: _jornadaFinal);
+    // Media jornada solo si es un único día; con varios días, completa.
+    final variosDias = diasDelRango(_inicio, _fin).length > 1;
+    final jornada = variosDias ? JornadaVacacion.completa : _jornadaFinal;
+    final dias = diasDelRango(_inicio, _fin, jornadaUltimoDia: jornada);
     final total = totalDias(dias);
     final excede = saldo != null && total > disponibles;
     final restante = disponibles - total;
@@ -220,32 +304,45 @@ class _SolicitarVacacionesSheetState
               icono: Icons.flight_takeoff_rounded,
               etiqueta: 'Primer día',
               fecha: _inicio,
-              onTap: () => _elegirFecha(esInicio: true),
+              onTap: _conSelectorDeRango ? _elegirRango : _elegirPrimerDia,
             ),
             _FilaFecha(
               icono: Icons.flight_land_rounded,
               etiqueta: 'Último día',
               fecha: _fin,
-              onTap: () => _elegirFecha(esInicio: false),
+              onTap: _conSelectorDeRango ? _elegirRango : _elegirUltimoDia,
             ),
           ],
         ),
         const SizedBox(height: AppSpacing.lg),
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-          child: CaptionText('Jornada del último día'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+          child: CaptionText(
+            variosDias
+                ? 'Jornada · varios días: completa'
+                : 'Jornada',
+          ),
         ),
         const SizedBox(height: AppSpacing.sm),
-        SegmentedControl<JornadaVacacion>(
-          selected: _jornadaFinal,
-          onChanged: (j) => setState(() => _jornadaFinal = j),
-          segments: [
-            for (final j in JornadaVacacion.values)
-              Segment(
-                value: j,
-                label: '${j.etiqueta} (${Fmt.number(j.cantidad)})',
-              ),
-          ],
+        IgnorePointer(
+          ignoring: variosDias,
+          child: AnimatedOpacity(
+            duration: AppMotion.stateChange,
+            opacity: variosDias ? 0.45 : 1,
+            child: SegmentedControl<JornadaVacacion>(
+              selected: jornada,
+              onChanged: (j) {
+                if (!variosDias) setState(() => _jornadaFinal = j);
+              },
+              segments: [
+                for (final j in JornadaVacacion.values)
+                  Segment(
+                    value: j,
+                    label: '${j.etiqueta} (${Fmt.number(j.cantidad)})',
+                  ),
+              ],
+            ),
+          ),
         ),
         const SizedBox(height: AppSpacing.lg),
         Padding(

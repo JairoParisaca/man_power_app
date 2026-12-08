@@ -1,18 +1,46 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/extensions/context_extensions.dart';
 import '../../core/theme/tokens/app_spacing.dart';
 import '../../core/widgets/widgets.dart';
+import '../../features/perfil/presentation/recordatorios_sync.dart';
 import '../../features/vacaciones/presentation/solicitar_vacaciones_sheet.dart';
+import '../../features/vacaciones/presentation/vacaciones_providers.dart';
 import '../router/app_destinations.dart';
 
 /// Contenedor de las pestañas principales con la barra inferior translúcida.
-class MainShell extends StatelessWidget {
+class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key, required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
+
+  @override
+  ConsumerState<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends ConsumerState<MainShell> {
+  late final AppLifecycleListener _ciclo;
+
+  StatefulNavigationShell get navigationShell => widget.navigationShell;
+
+  @override
+  void initState() {
+    super.initState();
+    // Al volver a la app se consultan de nuevo las solicitudes: así se
+    // detectan los cambios de estado para el recordatorio de vacaciones.
+    _ciclo = AppLifecycleListener(
+      onResume: () => ref.invalidate(vacacionesProvider),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ciclo.dispose();
+    super.dispose();
+  }
 
   void _irA(int index) {
     HapticFeedback.selectionClick();
@@ -24,6 +52,7 @@ class MainShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(recordatoriosSyncProvider);
     // La acción central (+) se inserta a la mitad de las pestañas.
     final mitad = (appDestinations.length / 2).ceil();
     final items = <Widget>[
