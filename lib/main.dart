@@ -5,16 +5,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app/app.dart';
 import 'app/bootstrap.dart';
 import 'core/config/app_info.dart';
+import 'core/network/api_exception.dart';
 import 'core/theme/transition/theme_transition.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final prefs = await SharedPreferences.getInstance();
-  final info = await AppInfo.load();
+  // Preferencias y versión se leen a la vez (el token se lee después, al
+  // restaurar la sesión, sin retrasar el primer cuadro).
+  final (prefs, info) = await (
+    SharedPreferences.getInstance(),
+    AppInfo.load(),
+  ).wait;
 
   runApp(
     ProviderScope(
       overrides: appOverrides(prefs: prefs, info: info),
+      retry: reintentoLectura,
       child: const ThemeTransitionHost(child: KaisApp()),
     ),
   );

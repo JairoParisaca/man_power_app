@@ -73,7 +73,10 @@ void main() {
       final api = ApiClient(
         transport: t,
         token: () => 'abc',
-        onUnauthorized: () => expirada++,
+        onUnauthorized: (token) {
+          expect(token, 'abc');
+          expirada++;
+        },
       );
       await expectLater(api.get('/auth/me'), throwsA(isA<ApiException>()));
       expect(expirada, 1);

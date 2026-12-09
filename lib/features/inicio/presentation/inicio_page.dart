@@ -5,12 +5,12 @@ import 'package:go_router/go_router.dart';
 import '../../../app/router/app_routes.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
-import '../../../core/utils/business_clock.dart';
-import '../../../core/utils/dias_habiles.dart';
+import '../../../core/utils/business_day.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../shared/presentation/async_value_view.dart';
 import '../../../shared/presentation/empleado_header.dart';
+import '../../../shared/presentation/refrescar.dart';
 import '../../asistencias/domain/asistencia.dart';
 import '../../asistencias/presentation/asistencias_providers.dart';
 import '../../asistencias/presentation/widgets/detalle_jornada_sheet.dart';
@@ -33,8 +33,7 @@ class InicioPage extends ConsumerWidget {
       header: const EmpleadoHeader(),
       body: RefreshIndicator.adaptive(
         onRefresh: () async {
-          ref.invalidate(vacacionesProvider);
-          refrescarAsistencias(ref);
+          refrescarTodo(ref);
           await ref.read(
             reporteAsistenciasProvider(ref.read(periodoRecienteProvider))
                 .future,
@@ -60,7 +59,12 @@ class InicioPage extends ConsumerWidget {
   if (tramos.isEmpty) {
     return marcaciones == 0
         ? ('Sin marcaciones hoy', Icons.radio_button_unchecked_rounded)
-        : ('$marcaciones marcaciones hoy', Icons.check_circle_outline_rounded);
+        : (
+            marcaciones == 1
+                ? '1 marcación hoy'
+                : '$marcaciones marcaciones hoy',
+            Icons.check_circle_outline_rounded,
+          );
   }
   for (final t in tramos) {
     final nombre = etiquetaTramo(t);
@@ -96,7 +100,7 @@ class _JornadaHoySection extends ConsumerWidget {
         SectionHeader(
           title: 'Hoy',
           large: true,
-          trailing: CaptionText(Fmt.shortDay(BusinessClock.today())),
+          trailing: CaptionText(Fmt.shortDay(ref.watch(businessDayProvider))),
         ),
         const SizedBox(height: AppSpacing.lg),
         AsyncValueView(
@@ -104,7 +108,11 @@ class _JornadaHoySection extends ConsumerWidget {
           onRetry: () => refrescarAsistencias(ref),
           data: (dia) {
             final marcas = marcaciones.value?.data ?? const <Marcacion>[];
-            final (estado, icono) = _estadoHoy(dia, marcas.length);
+            // El contador usa el total de la API, no el tamaño de la página.
+            final (estado, icono) = _estadoHoy(
+              dia,
+              marcaciones.value?.total ?? marcas.length,
+            );
             final entrada = dia?.entradaEsperada;
             final salida = dia?.salidaEsperada;
             final tramos = dia?.tramos ?? const <TramoJornada>[];
@@ -112,12 +120,18 @@ class _JornadaHoySection extends ConsumerWidget {
             final pausa = pausaEntreTramos(
               tramos.isNotEmpty ? tramos : plantilla,
             );
-            final dispositivo = marcas.isEmpty ? null : marcas.first.dispositivo;
-            final contexto = [
-              dispositivo ?? dia?.horarioNombre ?? 'Sin horario asignado',
-              if (pausa != null)
-                'Almuerzo ${Fmt.timeRange(pausa.$1, pausa.$2)}',
-            ].join(' · ');
+            final dispositivo = marcas.isEmpty
+                ? null
+                : marcas.first.dispositivo;
+            final origen =
+                dispositivo ?? dia?.horarioNombre ?? 'Sin horario asignado';
+            // En pantallas angostas se recorta el origen, nunca el almuerzo.
+            final almuerzo = pausa == null
+                ? null
+                : ' · Almuerzo ${Fmt.timeRange(pausa.$1, pausa.$2, sep: '–')}';
+            final estiloContexto = context.text.bodyMedium?.copyWith(
+              color: variant,
+            );
 
             return TapScale(
               onTap: dia == null
@@ -164,13 +178,10 @@ class _JornadaHoySection extends ConsumerWidget {
                                 ),
                                 const SizedBox(width: AppSpacing.xs),
                                 Expanded(
-                                  child: Text(
-                                    contexto,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.text.bodyMedium?.copyWith(
-                                      color: variant,
-                                    ),
+                                  child: _LineaContexto(
+                                    origen: origen,
+                                    almuerzo: almuerzo,
+                                    style: estiloContexto,
                                   ),
                                 ),
                               ],
@@ -189,11 +200,17 @@ class _JornadaHoySection extends ConsumerWidget {
                   const SizedBox(height: AppSpacing.lg),
                   if (tramos.isNotEmpty)
                     MarcasEnPildoras.deTramos(tramos)
-                  else if (marcas.isNotEmpty || plantilla.isNotEmpty)
-                    MarcasEnPildoras.deMarcas(
-                      [for (final m in marcas.reversed) m.fecha],
-                      plantilla.isEmpty ? 2 : plantilla.length,
+                  else if (marcaciones.hasError && !marcaciones.hasValue)
+                    Text(
+                      'No se pudieron cargar las marcaciones de hoy.',
+                      style: context.mono(colors.error),
                     )
+                  else if (marcas.isNotEmpty || plantilla.isNotEmpty)
+                    // Sin tramos calculados, las marcas se muestran como
+                    // horas: su orden no dice si son entradas o salidas.
+                    MarcasEnPildoras.deMarcas([
+                      for (final m in marcas.reversed) m.fecha,
+                    ], plantilla.isEmpty ? 2 : plantilla.length * 2)
                   else
                     Text(
                       'Aún no hay marcaciones registradas hoy.',
@@ -240,8 +257,10 @@ class _VacacionesSection extends ConsumerWidget {
             final saldo = data.saldo;
             final ultima = data.ultimaSolicitud;
             if (saldo == null) {
-              return const CaptionText(
-                'No tienes una cuenta activa de vacaciones.',
+              return CaptionText(
+                data.visible
+                    ? 'No tienes una cuenta activa de vacaciones.'
+                    : 'No tienes permiso para ver tu saldo de vacaciones.',
               );
             }
             return Column(
@@ -254,11 +273,13 @@ class _VacacionesSection extends ConsumerWidget {
                     children: [
                       Expanded(
                         child: StatValue(
-                          value: Fmt.dias(saldo.disponibles),
+                          value: Fmt.dias(saldo.saldo),
                           label:
-                              'Disponibles de ${Fmt.number(saldo.anual)} asignados',
+                              'Saldo de ${Fmt.number(saldo.anual)} asignados',
                           valueStyle: context.text.displayMedium,
-                          valueColor: colors.primary,
+                          valueColor: saldo.saldo < 0
+                              ? colors.error
+                              : colors.primary,
                         ),
                       ),
                       StatValue(
@@ -312,7 +333,7 @@ class _AsistenciasRecientesSection extends ConsumerWidget {
     final reporte = ref.watch(
       reporteAsistenciasProvider(ref.watch(periodoRecienteProvider)),
     );
-    final hoy = BusinessClock.today();
+    final hoy = ref.watch(businessDayProvider);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -333,7 +354,7 @@ class _AsistenciasRecientesSection extends ConsumerWidget {
             final recientes = r.diasRecientes
                 .where(
                   (d) =>
-                      d.fecha.esHabil &&
+                      d.visibleEnListas &&
                       d.tramos.isNotEmpty &&
                       !DateUtils.isSameDay(d.fecha, hoy),
                 )
@@ -381,6 +402,42 @@ class _AsistenciasRecientesSection extends ConsumerWidget {
           },
         ),
       ],
+    );
+  }
+}
+
+/// "Biométrico principal · Almuerzo 12:00–13:00" en una línea: si no cabe se
+/// recorta el origen y el almuerzo queda entero (salvo que ni él solo quepa).
+class _LineaContexto extends StatelessWidget {
+  const _LineaContexto({required this.origen, this.almuerzo, this.style});
+
+  final String origen;
+  final String? almuerzo;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    Text linea(String t) =>
+        Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+    final extra = almuerzo;
+    if (extra == null) return linea(origen);
+    return LayoutBuilder(
+      builder: (context, c) {
+        final medida = TextPainter(
+          text: TextSpan(text: extra, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final cabe = medida.width < c.maxWidth * 0.8;
+        medida.dispose();
+        return Row(
+          children: [
+            Flexible(child: linea(origen)),
+            if (cabe) linea(extra) else Flexible(child: linea(extra)),
+          ],
+        );
+      },
     );
   }
 }

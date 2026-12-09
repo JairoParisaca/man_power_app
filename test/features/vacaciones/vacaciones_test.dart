@@ -5,6 +5,7 @@ import 'package:man_power_app/core/utils/business_clock.dart';
 import 'package:man_power_app/features/auth/data/api_auth_repository.dart';
 import 'package:man_power_app/features/vacaciones/data/api_vacaciones_repository.dart';
 import 'package:man_power_app/features/vacaciones/domain/vacaciones.dart';
+
 import '../../support/fake_api_backend.dart';
 
 void main() {
@@ -25,7 +26,6 @@ void main() {
       expect(dias.last.jornada, JornadaVacacion.manana);
       expect(totalDias(dias), 2.5);
     });
-
 
     test('todos completos salvo la jornada del último día', () {
       final dias = diasDelRango(

@@ -22,9 +22,10 @@ String nombreCortoTramo(TramoJornada t) {
 }
 
 /// Nombre del tramo para frases, sin "turno" ni horario: "mañana", "tarde".
-String etiquetaTramo(TramoJornada t) => nombreCortoTramo(
-  t,
-).replaceFirst(RegExp(r'^turno\s+', caseSensitive: false), '').toLowerCase();
+String etiquetaTramo(TramoJornada t) =>
+    nombreCortoTramo(t)
+        .replaceFirst(RegExp(r'^turno\s+', caseSensitive: false), '')
+        .toLowerCase();
 
 /// Horario completo de un tramo: "Turno mañana (07:30–12:00)".
 String descripcionTramo(TramoJornada t) =>
@@ -124,23 +125,19 @@ class MarcasEnPildoras extends StatelessWidget {
   }
 
   /// Desde las marcas crudas (orden ascendente) cuando la API aún no calculó
-  /// los tramos del día: se alternan entrada y salida en [cantidadTramos].
-  factory MarcasEnPildoras.deMarcas(List<DateTime> marcas, int cantidadTramos) {
-    final tramos = [cantidadTramos, (marcas.length + 1) ~/ 2, 1].reduce(
-      (a, b) => a > b ? a : b,
-    );
-    String hora(int i) => i < marcas.length ? Fmt.clock(marcas[i]) : '--:--';
+  /// los tramos del día. Solo horas: el contrato prohíbe deducir entrada o
+  /// salida por el orden. [esperadas] reserva huecos para las que faltan.
+  factory MarcasEnPildoras.deMarcas(List<DateTime> marcas, int esperadas) {
+    final total = marcas.length > esperadas ? marcas.length : esperadas;
     return MarcasEnPildoras(
       pildoras: [
-        for (var i = 0; i < tramos; i++) ...[
-          (iconoTramo(i), 'Ent', hora(i * 2), false),
+        for (var i = 0; i < total; i++)
           (
-            i == tramos - 1 ? Icons.logout_rounded : Icons.restaurant_rounded,
-            'Sal',
-            hora(i * 2 + 1),
+            Icons.fingerprint_rounded,
+            'Marca',
+            i < marcas.length ? Fmt.clock(marcas[i]) : '--:--',
             false,
           ),
-        ],
       ],
     );
   }

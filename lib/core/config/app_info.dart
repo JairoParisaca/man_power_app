@@ -11,7 +11,8 @@ class AppInfo {
   factory AppInfo.fromPubspec(String pubspec) {
     String? valor(String clave) {
       final m = RegExp(
-        '^$clave:' r'''\s*['"]?([^'"\s#]+)''',
+        '^$clave:'
+        r'''\s*['"]?([^'"\s#]+)''',
         multiLine: true,
       ).firstMatch(pubspec);
       return m?.group(1);

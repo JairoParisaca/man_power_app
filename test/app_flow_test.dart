@@ -5,6 +5,7 @@ import 'package:man_power_app/app/app.dart';
 import 'package:man_power_app/app/bootstrap.dart';
 import 'package:man_power_app/core/config/app_config.dart';
 import 'package:man_power_app/core/config/app_info.dart';
+import 'package:man_power_app/core/network/api_transport.dart';
 import 'package:man_power_app/core/network/network_providers.dart';
 import 'package:man_power_app/core/notifications/local_notifications.dart';
 import 'package:man_power_app/core/storage/token_storage.dart';
@@ -12,6 +13,30 @@ import 'package:man_power_app/core/utils/business_clock.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_api_backend.dart';
+
+/// Cuenta las peticiones que llegan al backend falso.
+class _Contador implements ApiTransport {
+  _Contador(this._backend);
+  final ApiTransport _backend;
+  final peticiones = <ApiRequest>[];
+
+  @override
+  Future<ApiResponse> send(ApiRequest request) {
+    peticiones.add(request);
+    return _backend.send(request);
+  }
+
+  /// Marcaciones del mes (las de hoy van de hoy a hoy).
+  int get marcacionesDelMes => peticiones
+      .where(
+        (r) =>
+            r.path == '/mis-asistencias/marcaciones' &&
+            r.query['fechaInicio'] == '2026-12-01',
+      )
+      .length;
+}
+
+late _Contador _red;
 
 Future<void> _pumpApp(WidgetTester tester) async {
   // Martes 8 dic 2026, 11:00 en Bolivia.
@@ -27,9 +52,11 @@ Future<void> _pumpApp(WidgetTester tester) async {
         ...appOverrides(
           prefs: prefs,
           config: const AppConfig(apiBaseUrl: 'https://test.local/api'),
-          info: const AppInfo(version: '1.0.1', publisher: 'jairo.fpl'),
+          info: const AppInfo(version: '1.0.2', publisher: 'jairo.fpl'),
         ),
-        apiTransportProvider.overrideWithValue(FakeApiBackend()),
+        apiTransportProvider.overrideWithValue(
+          _red = _Contador(FakeApiBackend()),
+        ),
         tokenStorageProvider.overrideWithValue(MemoryTokenStorage()),
         localNotificationsProvider.overrideWithValue(
           const SilentLocalNotifications(),
@@ -70,24 +97,38 @@ void main() {
     expect(find.text('Hoy'), findsOneWidget);
     expect(find.text('Mariana García'), findsOneWidget);
     expect(find.text('Contabilidad · #1042'), findsOneWidget);
-    expect(find.textContaining('Almuerzo 12:00 – 13:00'), findsOneWidget);
+    expect(find.textContaining('Almuerzo 12:00–13:00'), findsOneWidget);
     expect(find.text('Ent'), findsNWidgets(2));
+    expect(_red.marcacionesDelMes, 0);
     expect(find.text('07:30 – 16:30'), findsOneWidget);
 
     await tester.tap(find.text('Asistencias').last);
     await tester.pumpAndSettle();
     expect(find.text('Registros recientes'), findsOneWidget);
-    await tester.tap(find.textContaining('Marcaciones ('));
+    // Jornadas no pide las marcaciones del mes: se cargan al abrir su vista.
+    expect(_red.marcacionesDelMes, 0);
+    await tester.tap(find.text('Marcaciones'));
     await tester.pumpAndSettle();
+    expect(_red.marcacionesDelMes, 1);
+    expect(find.textContaining('Marcaciones ('), findsOneWidget);
     expect(find.textContaining('Total: '), findsOneWidget);
     expect(find.text('Página 1 de 1'), findsOneWidget);
 
     await tester.tap(find.text('Vacaciones').last);
     await tester.pumpAndSettle();
     expect(find.text('Mis solicitudes'), findsOneWidget);
-    expect(find.text('11.5 días'), findsOneWidget);
+    // Saldo oficial y pendientes por separado (sin «Máx. por solicitud»).
+    expect(find.text('13 días'), findsOneWidget);
+    expect(find.textContaining('1.5 por aprobar'), findsOneWidget);
+    expect(find.textContaining('Máx.'), findsNothing);
     await tester.scrollUntilVisible(
       find.text('Periodos y movimientos'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+    // Las filas se construyen al acercarse (lista perezosa).
+    await tester.scrollUntilVisible(
+      find.text('Adquisición anual'),
       300,
       scrollable: find.byType(Scrollable).last,
     );
@@ -110,7 +151,7 @@ void main() {
     await tester.tap(find.text('Perfil').last);
     await tester.pumpAndSettle();
     expect(find.text('jairo.fpl'), findsOneWidget);
-    expect(find.text('v1.0.1'), findsOneWidget);
+    expect(find.text('v1.0.2'), findsOneWidget);
     expect(find.textContaining('Rol '), findsOneWidget);
   });
 

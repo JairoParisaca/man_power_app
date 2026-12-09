@@ -239,6 +239,24 @@ class DiaAsistencia {
   final List<TramoJornada> tramos;
   final List<String> observaciones;
 
+  /// Si se muestra en las listas: días hábiles siempre; sábados y domingos
+  /// solo si hay algo que ver (jornada exigible, marcas u horario asignado,
+  /// aunque su cálculo siga pendiente). Así una ausencia en sábado no se
+  /// oculta y un fin de semana libre sí.
+  bool get visibleEnListas {
+    if (fecha.weekday != DateTime.saturday &&
+        fecha.weekday != DateTime.sunday) {
+      return true;
+    }
+    if ((minutosExigibles ?? 0) > 0 || (cantidadMarcaciones ?? 0) > 0) {
+      return true;
+    }
+    return horarioNombre != null &&
+        estado != EstadoAsistencia.diaLibre &&
+        estado != EstadoAsistencia.sinHorario &&
+        estado != EstadoAsistencia.feriado;
+  }
+
   String get etiquetaEstado =>
       estado == EstadoAsistencia.desconocido ? estadoCodigo : estado.etiqueta;
 }

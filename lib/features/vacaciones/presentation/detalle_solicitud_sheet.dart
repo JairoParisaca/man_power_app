@@ -5,7 +5,6 @@ import '../../../core/errors/app_exception.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
 import '../../../core/utils/business_clock.dart';
-import '../../../core/utils/dias_habiles.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../auth/domain/usuario.dart';
@@ -147,11 +146,8 @@ class DetalleSolicitudSheet extends ConsumerWidget {
           mono: true,
         ),
     ];
-    // Sábados y domingos no se muestran ni cuentan.
-    final diasHabiles = [
-      for (final d in s.dias)
-        if (d.fecha.esHabil) d,
-    ];
+    // Se muestran todos los días registrados, tal como los guarda la API.
+    final diasRegistrados = s.dias;
 
     Widget nota(IconData icono, String texto) => Padding(
       padding: const EdgeInsets.only(top: AppSpacing.sm),
@@ -211,12 +207,12 @@ class DetalleSolicitudSheet extends ConsumerWidget {
           '${Fmt.dateRange(s.fechaDesde, s.fechaHasta)} · ${s.tipoVacacionNombre}',
           style: context.text.bodyMedium?.copyWith(color: variant),
         ),
-        if (diasHabiles.isNotEmpty) ...[
+        if (diasRegistrados.isNotEmpty) ...[
           const SizedBox(height: AppSpacing.lg),
           GroupedList(
             header: 'Días solicitados',
             children: [
-              for (final d in diasHabiles)
+              for (final d in diasRegistrados)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.lg,

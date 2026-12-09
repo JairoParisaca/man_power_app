@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
-import '../../../core/utils/dias_habiles.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../shared/presentation/async_value_view.dart';
@@ -41,10 +40,15 @@ class _AsistenciasPageState extends ConsumerState<AsistenciasPage> {
   Widget build(BuildContext context) {
     final periodo = ref.watch(periodoMesActualProvider);
     final reporte = ref.watch(reporteAsistenciasProvider(periodo));
-    final marcaciones = ref.watch(
-      marcacionesProvider(ConsultaMarcaciones(periodo, _pagina)),
-    );
-    final totalMarcaciones = marcaciones.value?.total;
+    // Las marcaciones solo se piden al abrir esa vista.
+    final marcaciones = _vista == _Vista.marcaciones
+        ? ref.watch(marcacionesProvider(ConsultaMarcaciones(periodo, _pagina)))
+        : null;
+    final totalMarcaciones = marcaciones?.value?.total;
+    // Al cambiar el periodo (nuevo día o mes) se vuelve a la primera página.
+    ref.listen(periodoMesActualProvider, (_, _) {
+      if (_pagina != 1) setState(() => _pagina = 1);
+    });
 
     Future<void> refrescar() async {
       setState(() => _pagina = 1);
@@ -78,10 +82,7 @@ class _AsistenciasPageState extends ConsumerState<AsistenciasPage> {
               selected: _vista,
               onChanged: (v) => setState(() => _vista = v),
               segments: [
-                const Segment(
-                  value: _Vista.jornadas,
-                  label: 'Jornadas',
-                ),
+                const Segment(value: _Vista.jornadas, label: 'Jornadas'),
                 Segment(
                   value: _Vista.marcaciones,
                   label: totalMarcaciones == null
@@ -94,10 +95,10 @@ class _AsistenciasPageState extends ConsumerState<AsistenciasPage> {
               AsyncValueView(
                 value: reporte,
                 data: (r) => _Jornadas(
-                  // Sábados y domingos no se muestran.
+                  // Fines de semana solo si tienen jornada, marcas u horario.
                   dias: [
                     for (final d in r.diasRecientes)
-                      if (d.fecha.esHabil) d,
+                      if (d.visibleEnListas) d,
                   ],
                   filtro: _filtro,
                   coincide: _coincide,
@@ -106,7 +107,7 @@ class _AsistenciasPageState extends ConsumerState<AsistenciasPage> {
               )
             else
               _Marcaciones(
-                value: marcaciones,
+                value: marcaciones!,
                 onPagina: (p) => setState(() => _pagina = p),
                 onRetry: () => ref.invalidate(marcacionesProvider),
               ),
@@ -149,6 +150,7 @@ class _Resumen extends StatelessWidget {
           label: etiqueta,
           valueStyle: big,
           valueColor: color,
+          fit: true,
         ),
       ),
     );
@@ -211,10 +213,7 @@ class _Resumen extends StatelessWidget {
                   children: [
                     Icon(icono, size: 16, color: colors.onSurfaceVariant),
                     const SizedBox(width: AppSpacing.xs),
-                    Text(
-                      valor,
-                      style: context.mono(colors.onSurfaceVariant),
-                    ),
+                    Text(valor, style: context.mono(colors.onSurfaceVariant)),
                   ],
                 ),
               ),
@@ -434,7 +433,9 @@ class _LineaIncidencia extends StatelessWidget {
           ),
       ],
     );
-    if (onTap == null) return Align(alignment: Alignment.centerLeft, child: fila);
+    if (onTap == null) {
+      return Align(alignment: Alignment.centerLeft, child: fila);
+    }
     return Align(
       alignment: Alignment.centerLeft,
       child: GestureDetector(
@@ -483,6 +484,14 @@ class _Marcaciones extends StatelessWidget {
           data: (p) {
             if (p.totalPages == 0) {
               return const CaptionText('No hay marcaciones en este periodo.');
+            }
+            // La página quedó fuera del total (p. ej. bajó totalPages): se
+            // pasa a la última válida.
+            if (p.page > p.totalPages) {
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => onPagina(p.totalPages),
+              );
+              return const SizedBox(height: 48);
             }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

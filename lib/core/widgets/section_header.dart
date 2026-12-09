@@ -66,6 +66,7 @@ class StatValue extends StatelessWidget {
     this.valueColor,
     this.crossAxisAlignment = CrossAxisAlignment.start,
     this.labelOnTop = false,
+    this.fit = false,
   });
 
   final String value;
@@ -77,16 +78,31 @@ class StatValue extends StatelessWidget {
   /// `true` muestra la etiqueta arriba de la cifra.
   final bool labelOnTop;
 
+  /// `true` mantiene la cifra en una sola línea y la achica si no cabe
+  /// (columnas estrechas en teléfonos pequeños).
+  final bool fit;
+
   @override
   Widget build(BuildContext context) {
     final base = valueStyle ?? context.text.titleMedium!;
-    final valueText = Text(
+    Widget valueText = Text(
       value,
+      maxLines: fit ? 1 : null,
+      softWrap: !fit,
       style: base.copyWith(
         color: valueColor,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
+    if (fit) {
+      valueText = FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: crossAxisAlignment == CrossAxisAlignment.end
+            ? Alignment.centerRight
+            : Alignment.centerLeft,
+        child: valueText,
+      );
+    }
     final labelText = CaptionText(label);
     return Column(
       crossAxisAlignment: crossAxisAlignment,

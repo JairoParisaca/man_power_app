@@ -7,13 +7,12 @@ import '../../core/widgets/widgets.dart';
 import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/vacaciones/presentation/vacaciones_providers.dart';
 
-/// "Contabilidad · #1042": departamento (de las solicitudes de vacaciones)
-/// y número de empleado. Sin departamento se usa el rol.
-final subtituloEmpleadoProvider = Provider<String>((ref) {
+/// "Contabilidad · #1042": departamento (si otra pantalla ya cargó el
+/// historial de vacaciones) y número de empleado. Sin departamento se usa el
+/// rol de `/auth/me`. El encabezado no descarga el historial por su cuenta.
+final subtituloEmpleadoProvider = Provider.autoDispose<String>((ref) {
   final usuario = ref.watch(usuarioActualProvider);
-  final departamento = ref.watch(
-    vacacionesProvider.select((v) => v.value?.departamento),
-  );
+  final departamento = ref.watch(departamentoProvider);
   return [
     departamento ?? usuario.nombreRoles,
     if (usuario.empleadoId != null) '#${usuario.empleadoId}',

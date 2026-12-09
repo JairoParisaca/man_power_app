@@ -3,6 +3,9 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../extensions/context_extensions.dart';
+import '../theme/tokens/app_spacing.dart';
+import 'grouped_list.dart';
+import 'section_header.dart';
 
 /// Material translúcido con desenfoque (barra superior y de navegación).
 /// Si el usuario activa "alto contraste" se usa un fondo opaco.
@@ -98,6 +101,17 @@ class PageScrollView extends StatelessWidget {
   final double spacing;
   final double topPadding;
 
+  /// Espacio tras el elemento [i]: nada entre filas de un mismo grupo
+  /// ([GroupedRow]) y el espacio corto tras un [SectionHeader] suelto.
+  double _espacio(int i) {
+    final actual = children[i];
+    if (actual is GroupedRow && !actual.last && children[i + 1] is GroupedRow) {
+      return 0;
+    }
+    if (actual is SectionHeader) return AppSpacing.md;
+    return spacing;
+  }
+
   @override
   Widget build(BuildContext context) {
     final insets = MediaQuery.paddingOf(context);
@@ -109,7 +123,7 @@ class PageScrollView extends StatelessWidget {
         insets.bottom + 24,
       ),
       itemCount: children.length,
-      separatorBuilder: (_, _) => SizedBox(height: spacing),
+      separatorBuilder: (_, i) => SizedBox(height: _espacio(i)),
       itemBuilder: (_, i) => children[i],
     );
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/errors/app_exception.dart';
@@ -20,10 +22,12 @@ class AuthController extends AsyncNotifier<Usuario?> {
 
   @override
   Future<Usuario?> build() async {
-    // Si la API invalida el token (401), se cierra la sesión local.
+    // Si la API invalida el token (401), se cierra la sesión local y se
+    // cancelan sus recordatorios.
     ref.listen(sessionTokenProvider, (anterior, actual) {
       if (anterior != null && actual == null && state.value != null) {
         state = const AsyncData(null);
+        unawaited(cancelarRecordatorios(ref.read(localNotificationsProvider)));
       }
     });
 
@@ -50,12 +54,20 @@ class AuthController extends AsyncNotifier<Usuario?> {
     final sesion = await _repo.signIn(username: username, password: password);
     await ref.read(tokenStorageProvider).write(sesion.accessToken);
     ref.read(sessionTokenProvider.notifier).set(sesion.accessToken);
-    // /auth/me confirma permisos vigentes; si falla se usa el del login.
+    // /auth/me confirma permisos vigentes; si falla por red se usa el del
+    // login. Un 401 significa que el token recién emitido no es válido.
     Usuario usuario = sesion.usuario;
     try {
       usuario = await _repo.me();
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        await _limpiar();
+        throw const AppException(
+          'No se pudo validar tu sesión. Vuelve a iniciar sesión.',
+        );
+      }
     } on AppException {
-      // Se conserva el usuario devuelto por el login.
+      // Sin conexión: se conserva el usuario devuelto por el login.
     }
     state = AsyncData(usuario);
   }

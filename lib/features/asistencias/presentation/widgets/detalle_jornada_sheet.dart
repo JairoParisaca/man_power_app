@@ -126,7 +126,11 @@ class DetalleJornadaSheet extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.chat_bubble_outline_rounded, size: 18, color: variant),
+                Icon(
+                  Icons.chat_bubble_outline_rounded,
+                  size: 18,
+                  color: variant,
+                ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(child: Text(o, style: context.text.bodyMedium)),
               ],

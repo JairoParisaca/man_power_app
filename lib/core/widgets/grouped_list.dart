@@ -54,6 +54,52 @@ class GroupedList extends StatelessWidget {
   }
 }
 
+/// Fila suelta de un grupo, para listas largas dentro de un
+/// [PageScrollView]: cada fila es un elemento propio del ListView, así que
+/// solo se construyen las visibles. Se ve igual que una [GroupedList].
+/// Usar [GroupedRow.rows] para armar el grupo.
+class GroupedRow extends StatelessWidget {
+  const GroupedRow({
+    super.key,
+    required this.child,
+    required this.first,
+    required this.last,
+  });
+
+  final Widget child;
+  final bool first;
+  final bool last;
+
+  /// Envuelve [children] como filas de un mismo grupo.
+  static List<Widget> rows(List<Widget> children) => [
+    for (var i = 0; i < children.length; i++)
+      GroupedRow(
+        first: i == 0,
+        last: i == children.length - 1,
+        child: children[i],
+      ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    const r = Radius.circular(AppRadius.lg);
+    return ClipRRect(
+      borderRadius: BorderRadius.vertical(
+        top: first ? r : Radius.zero,
+        bottom: last ? r : Radius.zero,
+      ),
+      child: ColoredBox(
+        color: context.colors.surfaceContainerLow,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [if (!first) const Divider(), child],
+        ),
+      ),
+    );
+  }
+}
+
 /// Fila de una [GroupedList]: ícono + título (+ subtítulo) + elemento final.
 class GroupedTile extends StatelessWidget {
   const GroupedTile({

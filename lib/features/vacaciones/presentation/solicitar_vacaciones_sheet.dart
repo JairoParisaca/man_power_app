@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/errors/app_exception.dart';
+import '../../../core/network/api_exception.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
 import '../../../core/utils/business_clock.dart';
@@ -58,6 +59,20 @@ class _SolicitarVacacionesSheetState
   late DateTime _fin;
   late JornadaVacacion _jornadaFinal;
   bool _enviando = false;
+
+  /// Al editar o reprogramar, mientras no se toquen fechas ni jornada se
+  /// envían exactamente los días registrados (el PATCH reemplaza el
+  /// conjunto completo: fechas sueltas y medias jornadas se conservan).
+  bool _fechasCambiadas = false;
+
+  /// La escritura se envió pero se perdió la respuesta (timeout o corte):
+  /// puede haberse registrado. Se conserva el borrador y, antes de ofrecer
+  /// otro envío, se consulta el historial (no hay clave de idempotencia).
+  bool _porConfirmar = false;
+  bool _comprobando = false;
+  String? _avisoConfirmacion;
+  List<DiaSolicitud> _diasEnviados = const [];
+  Set<int> _idsPrevios = const {};
   String? _exito;
   String? _errorEnvio;
 
@@ -108,6 +123,17 @@ class _SolicitarVacacionesSheetState
     super.dispose();
   }
 
+  /// Último día elegible: fin del año siguiente, ampliado si la solicitud
+  /// guardada llega más lejos (si no, el selector no podría abrirse).
+  DateTime get _ultimaFecha {
+    final limite = DateTime(_hoy.year + 1, 12, 31);
+    final guardada = widget.solicitud?.fechaHasta;
+    final hasta = guardada != null && guardada.isAfter(limite)
+        ? guardada
+        : limite;
+    return _fin.isAfter(hasta) ? _fin : hasta;
+  }
+
   /// Selector nativo de fecha (calendario en Android, rueda en iOS).
   /// Sábados y domingos no se pueden elegir.
   Future<DateTime?> _fecha({
@@ -118,7 +144,7 @@ class _SolicitarVacacionesSheetState
     context: context,
     initialDate: inicial.isBefore(desde) ? desde : inicial,
     firstDate: desde,
-    lastDate: DateTime(_hoy.year + 1, 12, 31),
+    lastDate: _ultimaFecha,
     helpText: titulo,
     selectableDayPredicate: (d) => d.esHabil,
   );
@@ -136,7 +162,7 @@ class _SolicitarVacacionesSheetState
       context: context,
       initialDateRange: DateTimeRange(start: _inicio, end: _fin),
       firstDate: _primerDia,
-      lastDate: DateTime(_hoy.year + 1, 12, 31),
+      lastDate: _ultimaFecha,
       helpText: 'Primer y último día',
       saveText: 'Listo',
       cancelText: 'Cancelar',
@@ -146,6 +172,7 @@ class _SolicitarVacacionesSheetState
     if (rango == null || !mounted) return;
     setState(() {
       _errorEnvio = null;
+      _fechasCambiadas = true;
       _inicio = DateUtils.dateOnly(rango.start);
       _fin = DateUtils.dateOnly(rango.end);
       _fijarJornadaSiVariosDias();
@@ -163,6 +190,7 @@ class _SolicitarVacacionesSheetState
     if (inicio == null || !mounted) return;
     setState(() {
       _errorEnvio = null;
+      _fechasCambiadas = true;
       _inicio = DateUtils.dateOnly(inicio);
       if (_fin.isBefore(_inicio)) _fin = _inicio;
     });
@@ -179,6 +207,7 @@ class _SolicitarVacacionesSheetState
     if (fin == null || !mounted) return;
     setState(() {
       _errorEnvio = null;
+      _fechasCambiadas = true;
       _fin = DateUtils.dateOnly(fin);
       _fijarJornadaSiVariosDias();
     });
@@ -203,7 +232,16 @@ class _SolicitarVacacionesSheetState
     setState(() {
       _enviando = true;
       _errorEnvio = null;
+      _porConfirmar = false;
+      _avisoConfirmacion = null;
     });
+    _diasEnviados = dias;
+    _idsPrevios = {
+      for (final s
+          in ref.read(vacacionesProvider).value?.solicitudes ??
+              const <SolicitudVacaciones>[])
+        s.id,
+    };
     final controller = ref.read(vacacionesProvider.notifier);
     final motivo = _motivo.text.trim();
     try {
@@ -223,26 +261,104 @@ class _SolicitarVacacionesSheetState
           motivo: motivo,
         ),
       };
+      await _confirmado(resultado);
+    } on NetworkException {
+      // Sin respuesta: no se sabe si se guardó.
       if (!mounted) return;
       setState(() {
         _enviando = false;
-        _exito = switch (widget.modo) {
-          ModoSolicitud.nueva =>
-            'Solicitud creada en estado PENDIENTE · Folio ${resultado.folioVisible}',
-          ModoSolicitud.editar =>
-            'Solicitud ${resultado.folioVisible} actualizada',
-          ModoSolicitud.reprogramar =>
-            'Nueva solicitud ${resultado.folioVisible} en PENDIENTE · '
-                'la ${widget.solicitud!.folioVisible} quedó REPROGRAMADA',
-        };
+        _porConfirmar = true;
       });
-      await Future<void>.delayed(const Duration(milliseconds: 1100));
-      if (mounted) Navigator.of(context).pop();
+      await _comprobar();
     } on AppException catch (e) {
       if (mounted) setState(() => _errorEnvio = e.message);
     } finally {
       if (mounted) setState(() => _enviando = false);
     }
+  }
+
+  Future<void> _confirmado(SolicitudVacaciones resultado) async {
+    if (!mounted) return;
+    setState(() {
+      _enviando = false;
+      _porConfirmar = false;
+      _avisoConfirmacion = null;
+      _exito = switch (widget.modo) {
+        ModoSolicitud.nueva =>
+          'Solicitud creada en estado PENDIENTE · Folio ${resultado.folioVisible}',
+        ModoSolicitud.editar =>
+          'Solicitud ${resultado.folioVisible} actualizada',
+        ModoSolicitud.reprogramar =>
+          'Nueva solicitud ${resultado.folioVisible} en PENDIENTE · '
+              'la ${widget.solicitud!.folioVisible} quedó REPROGRAMADA',
+      };
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  /// Busca en el historial la escritura cuya respuesta se perdió.
+  Future<void> _comprobar() async {
+    if (!mounted) return;
+    setState(() => _comprobando = true);
+    String aviso;
+    try {
+      ref.invalidate(vacacionesProvider);
+      final estado = await ref.read(vacacionesProvider.future);
+      if (!mounted) return;
+      if (!estado.visible) {
+        aviso =
+            'No pudimos confirmar si se registró y no tienes permiso para ver '
+            'tu historial. Consulta con Recursos Humanos antes de reenviarla.';
+      } else {
+        final registrada = _buscarRegistrada(estado.solicitudes);
+        if (registrada != null) {
+          setState(() => _comprobando = false);
+          await _confirmado(registrada);
+          return;
+        }
+        aviso =
+            'Todavía no aparece en tu historial. Puede tardar unos segundos: '
+            'comprueba de nuevo antes de volver a enviarla.';
+      }
+    } on AppException {
+      aviso =
+          'Se perdió la conexión y no sabemos si se registró. '
+          'Comprueba de nuevo cuando tengas conexión.';
+    }
+    if (!mounted) return;
+    setState(() {
+      _comprobando = false;
+      _avisoConfirmacion = aviso;
+    });
+  }
+
+  SolicitudVacaciones? _buscarRegistrada(List<SolicitudVacaciones> lista) {
+    String clave(Iterable<DiaSolicitud> dias) =>
+        (dias
+                .map(
+                  (d) =>
+                      '${BusinessClock.formatDate(d.fecha)}:${d.jornada.codigo}',
+                )
+                .toList()
+              ..sort())
+            .join(',');
+    final enviados = clave(_diasEnviados);
+    final original = widget.solicitud;
+    for (final s in lista) {
+      final coincide = switch (widget.modo) {
+        ModoSolicitud.nueva =>
+          !_idsPrevios.contains(s.id) &&
+              s.estado == EstadoSolicitud.pendiente &&
+              clave(s.dias) == enviados,
+        ModoSolicitud.editar =>
+          s.id == original!.id && clave(s.dias) == enviados,
+        ModoSolicitud.reprogramar =>
+          s.reprogramadaDesdeId == original!.id && clave(s.dias) == enviados,
+      };
+      if (coincide) return s;
+    }
+    return null;
   }
 
   @override
@@ -253,27 +369,52 @@ class _SolicitarVacacionesSheetState
     final saldo = estado.value?.saldo;
     final original = widget.solicitud;
 
-    // Al editar o reprogramar, los días de la solicitud original se liberan.
-    final liberados = original?.diasComprometidos ?? 0;
-    final disponibles = (saldo?.disponibles ?? 0) + liberados;
+    // Al editar o reprogramar, la solicitud original deja de contar: si
+    // estaba pendiente, sale de los pendientes; si estaba aprobada, su
+    // consumo vuelve al saldo.
+    final liberadoPendiente = original?.estado == EstadoSolicitud.pendiente
+        ? original!.diasComprometidos
+        : 0.0;
+    final liberadoSaldo = original?.estado == EstadoSolicitud.aprobada
+        ? original!.diasComprometidos
+        : 0.0;
 
+    // Sin cambios de fecha ni jornada se conservan los días registrados.
+    final conservaDias =
+        original != null && original.dias.isNotEmpty && !_fechasCambiadas;
     // Media jornada solo si es un único día; con varios días, completa.
-    final variosDias = diasDelRango(_inicio, _fin).length > 1;
+    final variosDias = conservaDias
+        ? original.dias.length > 1
+        : diasDelRango(_inicio, _fin).length > 1;
     final jornada = variosDias ? JornadaVacacion.completa : _jornadaFinal;
-    final dias = diasDelRango(_inicio, _fin, jornadaUltimoDia: jornada);
+    final dias = conservaDias
+        ? original.dias
+        : diasDelRango(_inicio, _fin, jornadaUltimoDia: jornada);
     final total = totalDias(dias);
-    final excede = saldo != null && total > disponibles;
-    final restante = disponibles - total;
+    // El saldo solo informa: ManPower registra la solicitud aunque lo supere
+    // y el validador decide al aprobar.
+    final saldoActual = saldo == null ? null : saldo.saldo + liberadoSaldo;
+    final otrosPendientes = saldo == null
+        ? 0.0
+        : saldo.pendientes - liberadoPendiente;
+    final trasAprobar = saldoActual == null
+        ? null
+        : saldoActual - otrosPendientes - total;
+    final excede = trasAprobar != null && trasAprobar < 0;
     final sinPermiso = !usuario.puede(widget.modo.permiso);
-    final sinCuenta = estado.hasValue && estado.value!.cuenta == null;
+    final sinCuenta =
+        estado.value?.visible == true && estado.value!.cuenta == null;
 
     final errorBloqueo = sinPermiso
         ? 'No tienes permiso para realizar esta acción.'
         : sinCuenta
         ? 'No tienes una cuenta activa de vacaciones.'
-        : excede
-        ? 'No puedes solicitar más de ${Fmt.dias(disponibles)} disponibles. '
-              'Ajusta las fechas para continuar.'
+        : null;
+    final aviso = excede
+        ? 'Solicitas ${Fmt.dias(total)} y tu saldo actual es de '
+              '${Fmt.dias(saldoActual!)}'
+              '${otrosPendientes > 0 ? ' (${Fmt.number(otrosPendientes)} ya por aprobar)' : ''}. '
+              'Si se registra, quedará pendiente de aprobación.'
         : null;
 
     final titulo = switch (widget.modo) {
@@ -285,13 +426,11 @@ class _SolicitarVacacionesSheetState
 
     return BottomSheetLayout(
       title: titulo,
-      subtitle: saldo == null
+      subtitle: saldoActual == null
           ? null
           : Text(
-              '${Fmt.dias(disponibles)} disponibles '
-              '(${Fmt.number(saldo.anual)} asignados − '
-              '${Fmt.number(saldo.usados)} '
-              '${saldo.usados == 1 ? 'usado' : 'usados'})',
+              'Saldo ${Fmt.dias(saldoActual)}'
+              '${otrosPendientes > 0 ? ' · ${Fmt.number(otrosPendientes)} por aprobar' : ''}',
               style: context.text.labelMedium?.copyWith(
                 color: colors.primary,
                 fontFeatures: const [FontFeature.tabularFigures()],
@@ -303,24 +442,32 @@ class _SolicitarVacacionesSheetState
             _FilaFecha(
               icono: Icons.flight_takeoff_rounded,
               etiqueta: 'Primer día',
-              fecha: _inicio,
+              fecha: conservaDias ? original.fechaDesde : _inicio,
               onTap: _conSelectorDeRango ? _elegirRango : _elegirPrimerDia,
             ),
             _FilaFecha(
               icono: Icons.flight_land_rounded,
               etiqueta: 'Último día',
-              fecha: _fin,
+              fecha: conservaDias ? original.fechaHasta : _fin,
               onTap: _conSelectorDeRango ? _elegirRango : _elegirUltimoDia,
             ),
           ],
         ),
+        if (conservaDias) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+            child: CaptionText(
+              'Se conservan los ${original.dias.length} días registrados. '
+              'Cambia las fechas para modificarlos.',
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpacing.lg),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
           child: CaptionText(
-            variosDias
-                ? 'Jornada · varios días: completa'
-                : 'Jornada',
+            variosDias ? 'Jornada · varios días: completa' : 'Jornada',
           ),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -332,7 +479,11 @@ class _SolicitarVacacionesSheetState
             child: SegmentedControl<JornadaVacacion>(
               selected: jornada,
               onChanged: (j) {
-                if (!variosDias) setState(() => _jornadaFinal = j);
+                if (variosDias) return;
+                setState(() {
+                  _jornadaFinal = j;
+                  _fechasCambiadas = true;
+                });
               },
               segments: [
                 for (final j in JornadaVacacion.values)
@@ -355,13 +506,14 @@ class _SolicitarVacacionesSheetState
                   label: 'Días a descontar',
                   value: Fmt.dias(total),
                   valueStyle: context.text.headlineMedium,
-                  valueColor: excede ? colors.error : colors.primary,
+                  valueColor: excede ? colors.tertiary : colors.primary,
                   labelOnTop: true,
                 ),
               ),
               StatValue(
-                label: 'Saldo restante',
-                value: Fmt.dias(restante < 0 ? 0 : restante),
+                label: 'Saldo si se aprueba',
+                value: trasAprobar == null ? '—' : Fmt.dias(trasAprobar),
+                valueColor: excede ? colors.error : null,
                 valueStyle: context.text.titleLarge,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 labelOnTop: true,
@@ -376,6 +528,13 @@ class _SolicitarVacacionesSheetState
           textAlign: TextAlign.start,
         ),
         if (errorBloqueo != null || _errorEnvio != null)
+          const SizedBox(height: AppSpacing.lg),
+        FeedbackBanner(
+          message: errorBloqueo == null ? aviso : null,
+          type: FeedbackType.warning,
+          textAlign: TextAlign.start,
+        ),
+        if (errorBloqueo == null && aviso != null)
           const SizedBox(height: AppSpacing.lg),
         MotivoField(
           controller: _motivo,
@@ -392,21 +551,44 @@ class _SolicitarVacacionesSheetState
         const SizedBox(height: AppSpacing.lg),
         FeedbackBanner(message: _exito, type: FeedbackType.success),
         if (_exito != null) const SizedBox(height: AppSpacing.lg),
-        PrimaryButton(
-          label: switch (widget.modo) {
-            ModoSolicitud.nueva => 'Enviar solicitud de vacaciones',
-            ModoSolicitud.editar => 'Guardar cambios',
-            ModoSolicitud.reprogramar => 'Reprogramar solicitud',
-          },
-          loading: _enviando,
-          onPressed:
-              (saldo == null ||
-                  errorBloqueo != null ||
-                  dias.isEmpty ||
-                  _exito != null)
-              ? null
-              : () => _enviar(dias),
+        FeedbackBanner(
+          message: _porConfirmar
+              ? (_avisoConfirmacion ?? 'Comprobando si se registró…')
+              : null,
+          type: FeedbackType.warning,
+          textAlign: TextAlign.start,
         ),
+        if (_porConfirmar) const SizedBox(height: AppSpacing.lg),
+        if (_porConfirmar) ...[
+          PrimaryButton(
+            label: 'Comprobar de nuevo',
+            icon: Icons.refresh_rounded,
+            loading: _comprobando,
+            onPressed: _comprobar,
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Center(
+            child: LinkButton(
+              label: 'Enviar de nuevo',
+              trailingIcon: null,
+              onPressed: () {
+                if (!_comprobando && !_enviando) _enviar(dias);
+              },
+            ),
+          ),
+        ] else
+          PrimaryButton(
+            label: switch (widget.modo) {
+              ModoSolicitud.nueva => 'Enviar solicitud de vacaciones',
+              ModoSolicitud.editar => 'Guardar cambios',
+              ModoSolicitud.reprogramar => 'Reprogramar solicitud',
+            },
+            loading: _enviando,
+            // No depende del saldo: con `crear` y sin `ver` también se envía.
+            onPressed: (errorBloqueo != null || dias.isEmpty || _exito != null)
+                ? null
+                : () => _enviar(dias),
+          ),
       ],
     );
   }

@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import '../extensions/context_extensions.dart';
 import '../theme/tokens/app_spacing.dart';
 
-enum FeedbackType { success, error }
+enum FeedbackType { success, warning, error }
 
-/// Mensaje de confirmación o error en línea, con aparición animada.
+/// Mensaje de confirmación, aviso o error en línea, con aparición animada.
 class FeedbackBanner extends StatelessWidget {
   const FeedbackBanner({
     super.key,
@@ -25,6 +25,10 @@ class FeedbackBanner extends StatelessWidget {
       FeedbackType.success => (
         colors.secondaryContainer,
         colors.onSecondaryContainer,
+      ),
+      FeedbackType.warning => (
+        colors.tertiaryContainer,
+        colors.onTertiaryContainer,
       ),
       FeedbackType.error => (colors.errorContainer, colors.onErrorContainer),
     };

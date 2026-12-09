@@ -3,13 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:man_power_app/app/bootstrap.dart';
 import 'package:man_power_app/core/config/app_config.dart';
-import 'package:man_power_app/core/network/api_client.dart';
 import 'package:man_power_app/core/network/network_providers.dart';
 import 'package:man_power_app/core/notifications/local_notifications.dart';
 import 'package:man_power_app/core/storage/token_storage.dart';
 import 'package:man_power_app/core/utils/business_clock.dart';
 import 'package:man_power_app/features/asistencias/presentation/asistencias_providers.dart';
-import 'package:man_power_app/features/auth/data/api_auth_repository.dart';
+import 'package:man_power_app/features/auth/presentation/auth_controller.dart';
 import 'package:man_power_app/features/perfil/presentation/perfil_providers.dart';
 import 'package:man_power_app/features/perfil/presentation/recordatorios_sync.dart';
 import 'package:man_power_app/features/vacaciones/presentation/vacaciones_providers.dart';
@@ -71,10 +70,10 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    final sesion = await ApiAuthRepository(
-      ApiClient(transport: backend, token: () => null),
-    ).signIn(username: 'mgarcia', password: 'secreto');
-    container.read(sessionTokenProvider.notifier).set(sesion.accessToken);
+    await container.read(authControllerProvider.future);
+    await container
+        .read(authControllerProvider.notifier)
+        .signIn('mgarcia', 'secreto');
 
     container.listen(recordatoriosSyncProvider, (_, _) {});
     await container.read(tramosReferenciaProvider.future);

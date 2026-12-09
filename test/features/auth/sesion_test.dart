@@ -1,0 +1,113 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:man_power_app/app/bootstrap.dart';
+import 'package:man_power_app/core/config/app_config.dart';
+import 'package:man_power_app/core/network/network_providers.dart';
+import 'package:man_power_app/core/notifications/local_notifications.dart';
+import 'package:man_power_app/core/storage/token_storage.dart';
+import 'package:man_power_app/core/utils/business_clock.dart';
+import 'package:man_power_app/features/auth/presentation/auth_controller.dart';
+import 'package:man_power_app/features/vacaciones/domain/vacaciones.dart';
+import 'package:man_power_app/features/vacaciones/presentation/vacaciones_providers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/fake_api_backend.dart';
+
+Future<void> _esperar() async {
+  for (var i = 0; i < 20; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+Future<ProviderContainer> _contenedor({
+  Duration latencia = Duration.zero,
+}) async {
+  BusinessClock.nowUtc = () => DateTime.utc(2026, 12, 8, 15);
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  final container = ProviderContainer(
+    overrides: [
+      ...appOverrides(
+        prefs: prefs,
+        config: const AppConfig(apiBaseUrl: 'https://test.local/api'),
+      ),
+      apiTransportProvider.overrideWithValue(FakeApiBackend(latency: latencia)),
+      tokenStorageProvider.overrideWithValue(MemoryTokenStorage()),
+      localNotificationsProvider.overrideWithValue(
+        const SilentLocalNotifications(),
+      ),
+    ],
+  );
+  addTearDown(container.dispose);
+  return container;
+}
+
+void main() {
+  test('un 401 tardío de otra sesión no cierra la sesión vigente', () async {
+    final container = await _contenedor();
+    final token = container.read(sessionTokenProvider.notifier);
+    token.set('token-a');
+    final serieA = container.read(sesionIdProvider);
+    token.set('token-b');
+    expect(container.read(sesionIdProvider), isNot(serieA));
+
+    token.expire('token-a');
+    expect(container.read(sessionTokenProvider), 'token-b');
+    token.expire('token-b');
+    expect(container.read(sessionTokenProvider), isNull);
+  });
+
+  test(
+    'al salir y volver a entrar no se ven datos de la sesión anterior',
+    () async {
+      final container = await _contenedor();
+      final auth = container.read(authControllerProvider.notifier);
+      await container.read(authControllerProvider.future);
+      await auth.signIn('mgarcia', 'secreto');
+
+      final pantalla = container.listen(vacacionesProvider, (_, _) {});
+      await container.read(vacacionesProvider.future);
+      expect(container.read(vacacionesProvider).hasValue, isTrue);
+
+      // Cerrar sesión desmonta las pantallas privadas.
+      await auth.signOut();
+      pantalla.close();
+      await _esperar();
+
+      await auth.signIn('mgarcia', 'secreto');
+      final nueva = container.listen(vacacionesProvider, (_, _) {});
+      addTearDown(nueva.close);
+      final estado = container.read(vacacionesProvider);
+      expect(estado.isLoading, isTrue);
+      expect(estado.hasValue, isFalse);
+    },
+  );
+
+  test('tras guardar se ve la respuesta sin esperar la recarga', () async {
+    final container = await _contenedor(
+      latencia: const Duration(milliseconds: 30),
+    );
+    final auth = container.read(authControllerProvider.notifier);
+    await container.read(authControllerProvider.future);
+    await auth.signIn('mgarcia', 'secreto');
+    final pantalla = container.listen(vacacionesProvider, (_, _) {});
+    addTearDown(pantalla.close);
+    await container.read(vacacionesProvider.future);
+
+    final nueva = await container
+        .read(vacacionesProvider.notifier)
+        .solicitarVacaciones(
+          dias: [
+            DiaSolicitud(
+              fecha: DateTime(2027, 2, 1),
+              jornada: JornadaVacacion.completa,
+            ),
+          ],
+        );
+    final estado = container.read(vacacionesProvider);
+    // La recarga sigue en curso, pero la solicitud ya está en pantalla.
+    expect(estado.isLoading, isTrue);
+    expect(estado.value!.porId(nueva.id), isNotNull);
+    await container.read(vacacionesProvider.future);
+  });
+}

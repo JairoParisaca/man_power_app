@@ -10,6 +10,7 @@ import '../../../core/utils/formatters.dart';
 import '../../asistencias/domain/asistencia.dart';
 import '../../asistencias/presentation/asistencias_providers.dart';
 import '../../asistencias/presentation/widgets/tramos_del_dia.dart';
+import '../../auth/presentation/auth_controller.dart';
 import '../../vacaciones/domain/vacaciones.dart';
 import '../../vacaciones/presentation/vacaciones_providers.dart';
 import '../domain/recordatorios.dart';
@@ -57,16 +58,16 @@ Future<void> cancelarRecordatorios(LocalNotifications n) async {
 }
 
 /// Mantiene programadas las notificaciones según las preferencias de
-/// Recordatorios y el horario del empleado. Se activa desde el shell
-/// principal (solo con sesión iniciada).
-final recordatoriosSyncProvider = Provider<void>((ref) {
+/// Recordatorios y el horario del empleado, y avisa de cambios en sus
+/// solicitudes. Se activa desde el shell principal (solo con sesión).
+final recordatoriosSyncProvider = Provider.autoDispose<void>((ref) {
   final notificaciones = ref.watch(localNotificationsProvider);
-  final preferencias = ref.watch(recordatoriosProvider).value;
-  final tramos = ref.watch(tramosReferenciaProvider).value;
-  if (preferencias == null || tramos == null) return;
+  final usuarioId = ref.watch(
+    authControllerProvider.select((s) => s.value?.id),
+  );
+  if (usuarioId == null) return;
 
-  unawaited(_programarJornada(notificaciones, preferencias, tramos));
-
+  // Los avisos de vacaciones no dependen de que cargue Asistencias.
   ref.listen(vacacionesProvider, (_, next) {
     final estado = next.value;
     if (estado == null) return;
@@ -75,10 +76,17 @@ final recordatoriosSyncProvider = Provider<void>((ref) {
         ref,
         notificaciones,
         estado.solicitudes,
-        avisar: ref.read(recordatoriosProvider).value?.estadoVacaciones ?? false,
+        usuarioId: usuarioId,
+        avisar:
+            ref.read(recordatoriosProvider).value?.estadoVacaciones ?? false,
       ),
     );
   }, fireImmediately: true);
+
+  final preferencias = ref.watch(recordatoriosProvider).value;
+  final tramos = ref.watch(tramosReferenciaProvider).value;
+  if (preferencias == null || tramos == null) return;
+  unawaited(_programarJornada(notificaciones, preferencias, tramos));
 });
 
 Future<void> _programarJornada(
@@ -122,7 +130,10 @@ Future<void> _programarJornada(
   }
 }
 
-const _claveEstados = 'vacaciones-estados-conocidos';
+/// Estados conocidos por usuario: otra cuenta en el mismo teléfono no
+/// hereda ni pisa el historial de avisos.
+String _claveEstados(int usuarioId) =>
+    'vacaciones-estados-conocidos-$usuarioId';
 
 /// Compara el estado de cada solicitud con el último conocido y avisa de los
 /// cambios (p. ej. PENDIENTE → APROBADA). La primera vez solo los guarda.
@@ -130,16 +141,15 @@ Future<void> _avisarCambiosVacaciones(
   Ref ref,
   LocalNotifications n,
   List<SolicitudVacaciones> solicitudes, {
+  required int usuarioId,
   required bool avisar,
 }) async {
   final prefs = ref.read(sharedPreferencesProvider);
-  final guardado = prefs.getString(_claveEstados);
+  final guardado = prefs.getString(_claveEstados(usuarioId));
   final conocidos = guardado == null
       ? null
       : (jsonDecode(guardado) as Map<String, dynamic>).cast<String, String>();
-  final actuales = {
-    for (final s in solicitudes) '${s.id}': s.estado.codigo,
-  };
+  final actuales = {for (final s in solicitudes) '${s.id}': s.estado.codigo};
 
   if (avisar && conocidos != null) {
     for (final s in solicitudes) {
@@ -147,7 +157,8 @@ Future<void> _avisarCambiosVacaciones(
       if (antes == null || antes == s.estado.codigo) continue;
       await n.mostrar(
         id: _idVacaciones(s.id),
-        titulo: 'Solicitud ${s.folioVisible} ${s.estado.etiqueta.toLowerCase()}',
+        titulo:
+            'Solicitud ${s.folioVisible} ${s.estado.etiqueta.toLowerCase()}',
         cuerpo:
             '${Fmt.dateRange(s.fechaDesde, s.fechaHasta)} · '
             '${Fmt.dias(s.cantidadDias)}'
@@ -155,5 +166,5 @@ Future<void> _avisarCambiosVacaciones(
       );
     }
   }
-  await prefs.setString(_claveEstados, jsonEncode(actuales));
+  await prefs.setString(_claveEstados(usuarioId), jsonEncode(actuales));
 }

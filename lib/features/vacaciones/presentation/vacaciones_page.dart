@@ -68,7 +68,7 @@ class _VacacionesPageState extends ConsumerState<VacacionesPage> {
             return PageScrollView(
               children: [
                 if (saldo == null)
-                  const _SinCuenta()
+                  _SinCuenta(visible: data.visible)
                 else
                   _Saldo(
                     saldo: saldo,
@@ -92,31 +92,20 @@ class _VacacionesPageState extends ConsumerState<VacacionesPage> {
                     ),
                   ],
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SectionHeader(title: 'Mis solicitudes'),
-                    const SizedBox(height: AppSpacing.md),
-                    if (visibles.isEmpty)
-                      CaptionText(
-                        solicitudes.isEmpty
-                            ? 'Aún no tienes solicitudes de vacaciones.'
-                            : 'No hay solicitudes con este filtro.',
-                      )
-                    else
-                      GroupedList(
-                        children: [
-                          for (final s in visibles)
-                            _SolicitudFila(solicitud: s),
-                        ],
-                      ),
-                  ],
-                ),
+                // Filas sueltas: el ListView solo construye las visibles.
+                const SectionHeader(title: 'Mis solicitudes'),
+                if (visibles.isEmpty)
+                  CaptionText(
+                    solicitudes.isEmpty
+                        ? 'Aún no tienes solicitudes de vacaciones.'
+                        : 'No hay solicitudes con este filtro.',
+                  )
+                else
+                  ...GroupedRow.rows([
+                    for (final s in visibles) _SolicitudFila(solicitud: s),
+                  ]),
                 if (data.cuenta != null)
-                  _Movimientos(
-                    cuenta: data.cuenta!,
-                    solicitudes: data.solicitudes,
-                  ),
+                  ..._movimientos(data.cuenta!, data.solicitudes),
               ],
             );
           },
@@ -127,21 +116,25 @@ class _VacacionesPageState extends ConsumerState<VacacionesPage> {
 }
 
 class _SinCuenta extends StatelessWidget {
-  const _SinCuenta();
+  const _SinCuenta({required this.visible});
+
+  /// `false`: sin permiso para ver saldo e historial.
+  final bool visible;
 
   @override
   Widget build(BuildContext context) {
-    return const Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionHeader(title: 'Vacaciones', large: true),
-        SizedBox(height: AppSpacing.lg),
+        const SectionHeader(title: 'Vacaciones', large: true),
+        const SizedBox(height: AppSpacing.lg),
         FeedbackBanner(
-          type: FeedbackType.error,
+          type: visible ? FeedbackType.error : FeedbackType.warning,
           textAlign: TextAlign.start,
-          message:
-              'No tienes una cuenta activa de vacaciones. '
-              'Comunícate con Recursos Humanos.',
+          message: visible
+              ? 'No tienes una cuenta activa de vacaciones. '
+                    'Comunícate con Recursos Humanos.'
+              : 'No tienes permiso para ver tu saldo ni tu historial.',
         ),
       ],
     );
@@ -158,7 +151,7 @@ class _Saldo extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final cuenta = saldo.cuenta;
-    final porcentaje = (saldo.porcentajeDisponible * 100).round();
+    final porcentaje = (saldo.porcentajeSaldo * 100).round();
     final periodo = cuenta.periodoActual;
 
     return Column(
@@ -180,17 +173,15 @@ class _Saldo extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    Fmt.dias(saldo.disponibles),
+                    Fmt.dias(saldo.saldo),
                     style: context.text.displayMedium?.copyWith(
-                      color: colors.primary,
+                      color: saldo.saldo < 0 ? colors.error : colors.primary,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
                   Text(
-                    'Disponibles para pedir (${Fmt.number(saldo.anual)} − '
-                    '${Fmt.number(saldo.usados)} '
-                    '${saldo.usados == 1 ? 'usado' : 'usados'})',
+                    'Saldo de ${Fmt.number(saldo.anual)} asignados',
                     style: context.text.bodyMedium?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -218,7 +209,7 @@ class _Saldo extends StatelessWidget {
           child: SizedBox(
             height: 8,
             child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: saldo.porcentajeDisponible),
+              tween: Tween(begin: 0, end: saldo.porcentajeSaldo),
               duration: AppMotion.surfaceEnter * 2,
               curve: AppMotion.enterCurve,
               builder: (_, v, _) => LinearProgressIndicator(
@@ -234,8 +225,8 @@ class _Saldo extends StatelessWidget {
           children: [
             Expanded(
               child: CaptionText(
-                '${Fmt.number(saldo.disponibles)} de ${Fmt.dias(saldo.anual)} · '
-                'Máx. ${Fmt.number(saldo.disponibles)} por solicitud',
+                '${Fmt.number(saldo.saldo)} de ${Fmt.dias(saldo.anual)}'
+                '${saldo.pendientes > 0 ? ' · ${Fmt.number(saldo.pendientes)} por aprobar' : ''}',
               ),
             ),
             CaptionText('$porcentaje%'),
@@ -285,95 +276,92 @@ class _SolicitudFila extends StatelessWidget {
 }
 
 /// Movimientos del saldo del periodo (`/vacaciones/mi-cuenta`).
-class _Movimientos extends StatelessWidget {
-  const _Movimientos({required this.cuenta, required this.solicitudes});
+/// Encabezado y filas de movimientos de la cuenta, como elementos sueltos
+/// del [PageScrollView] (crecen con los años).
+List<Widget> _movimientos(
+  CuentaVacaciones cuenta,
+  List<SolicitudVacaciones> solicitudes,
+) {
+  final periodo = cuenta.periodoActual;
+  final folioPorMovimiento = {
+    for (final s in solicitudes)
+      if (s.movimientoId != null) s.movimientoId!: s.folioVisible,
+  };
+  return [
+    SectionHeader(
+      title: 'Periodos y movimientos',
+      trailing: periodo == null
+          ? null
+          : CaptionText('Aniversario ${periodo.aniversario}'),
+    ),
+    if (cuenta.movimientos.isEmpty)
+      const CaptionText('Tu cuenta aún no tiene movimientos.')
+    else
+      ...GroupedRow.rows([
+        for (final m in cuenta.movimientos)
+          _MovimientoFila(movimiento: m, folio: folioPorMovimiento[m.id]),
+      ]),
+  ];
+}
 
-  final CuentaVacaciones cuenta;
-  final List<SolicitudVacaciones> solicitudes;
+class _MovimientoFila extends StatelessWidget {
+  const _MovimientoFila({required this.movimiento, this.folio});
+
+  final MovimientoVacaciones movimiento;
+  final String? folio;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
     final variant = colors.onSurfaceVariant;
-    final periodo = cuenta.periodoActual;
-    final folioPorMovimiento = {
-      for (final s in solicitudes)
-        if (s.movimientoId != null) s.movimientoId!: s.folioVisible,
-    };
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionHeader(
-          title: 'Periodos y movimientos',
-          trailing: periodo == null
-              ? null
-              : CaptionText('Aniversario ${periodo.aniversario}'),
-        ),
-        const SizedBox(height: AppSpacing.md),
-        if (cuenta.movimientos.isEmpty)
-          const CaptionText('Tu cuenta aún no tiene movimientos.')
-        else
-          GroupedList(
-            children: [
-              for (final m in cuenta.movimientos)
-                Padding(
-                  padding: AppSpacing.groupedRow,
-                  child: Row(
-                    children: [
-                      Icon(
-                        m.dias < 0
-                            ? Icons.do_not_disturb_on_outlined
-                            : Icons.add_circle_outline_rounded,
-                        size: 22,
-                        color: m.revertido
-                            ? variant
-                            : m.dias < 0
-                            ? colors.error
-                            : colors.primary,
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              m.tipo.etiqueta,
-                              style: context.text.titleMedium?.copyWith(
-                                decoration: m.revertido
-                                    ? TextDecoration.lineThrough
-                                    : null,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              [
-                                Fmt.date(m.fechaEfectiva),
-                                ?(folioPorMovimiento[m.id] ?? m.registradoPor),
-                                if (m.revertido) 'Revertido',
-                              ].join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.text.labelMedium?.copyWith(
-                                color: variant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Text(
-                        Fmt.signed(m.dias),
-                        style: context.mono(
-                          m.dias < 0 ? colors.error : colors.primary,
-                        ),
-                      ),
-                    ],
+    final m = movimiento;
+    return Padding(
+      padding: AppSpacing.groupedRow,
+      child: Row(
+        children: [
+          Icon(
+            m.dias < 0
+                ? Icons.do_not_disturb_on_outlined
+                : Icons.add_circle_outline_rounded,
+            size: 22,
+            color: m.revertido
+                ? variant
+                : m.dias < 0
+                ? colors.error
+                : colors.primary,
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  m.tipo.etiqueta,
+                  style: context.text.titleMedium?.copyWith(
+                    decoration: m.revertido ? TextDecoration.lineThrough : null,
                   ),
                 ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  [
+                    Fmt.date(m.fechaEfectiva),
+                    ?(folio ?? m.registradoPor),
+                    if (m.revertido) 'Revertido',
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.labelMedium?.copyWith(color: variant),
+                ),
+              ],
+            ),
           ),
-      ],
+          const SizedBox(width: AppSpacing.md),
+          Text(
+            Fmt.signed(m.dias),
+            style: context.mono(m.dias < 0 ? colors.error : colors.primary),
+          ),
+        ],
+      ),
     );
   }
 }

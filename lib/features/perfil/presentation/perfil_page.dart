@@ -57,7 +57,7 @@ class _Encabezado extends ConsumerWidget {
     final colors = context.colors;
     final variant = colors.onSurfaceVariant;
     final disponibles = ref.watch(
-      vacacionesProvider.select((v) => v.value?.saldo?.disponibles),
+      vacacionesProvider.select((v) => v.value?.saldo?.saldo),
     );
     final marcas = ref.watch(marcacionesHoyProvider).value?.total;
     final subtitulo = ref.watch(subtituloEmpleadoProvider);
@@ -174,9 +174,7 @@ class _RecordatoriosSection extends ConsumerWidget {
         ref.watch(tramosReferenciaProvider).value ?? const <TramoJornada>[];
     final aviso = horaAvisoEntrada(tramos, hoy?.entradaEsperada);
     final pausa = pausaEntreTramos(tramos);
-    final almuerzo = pausa == null
-        ? null
-        : Fmt.timeRange(pausa.$1, pausa.$2);
+    final almuerzo = pausa == null ? null : Fmt.timeRange(pausa.$1, pausa.$2);
 
     Widget toggle(
       bool valor,

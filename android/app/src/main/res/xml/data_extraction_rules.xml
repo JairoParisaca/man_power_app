@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: nada de la app viaja en la copia en la nube ni al pasar a
+     otro teléfono. El token (almacenamiento cifrado con claves del Keystore,
+     que no se copian) no se podría descifrar en otro equipo, y el estado
+     laboral guardado (avisos, preferencias por usuario) es de este teléfono.
+     Al restaurar, la app simplemente pide iniciar sesión. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </device-transfer>
+</data-extraction-rules>

@@ -24,8 +24,8 @@ class ApiClient {
   final String appId;
 
   /// Se invoca cuando una petición autenticada recibe 401 (token vencido o
-  /// inválido): la app debe borrar la sesión y volver al login.
-  final void Function()? onUnauthorized;
+  /// inválido) con el token indicado: la app debe borrar esa sesión.
+  final void Function(String token)? onUnauthorized;
 
   Future<dynamic> get(String path, {Map<String, String> query = const {}}) =>
       _send('GET', path, query: query);
@@ -73,8 +73,12 @@ class ApiClient {
     }
 
     if (!res.isSuccess) {
-      final error = ApiException.fromResponse(res.statusCode, res.body);
-      if (error.isUnauthorized && token != null) onUnauthorized?.call();
+      final error = ApiException.fromResponse(
+        res.statusCode,
+        res.body,
+        headers: res.headers,
+      );
+      if (error.isUnauthorized && token != null) onUnauthorized?.call(token);
       throw error;
     }
     // 204 (logout) no lleva cuerpo.

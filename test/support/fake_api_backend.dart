@@ -180,7 +180,9 @@ class FakeApiBackend implements ApiTransport {
           marca(
             _mas(
               ini,
-              i == 0 ? (atraso > 0 ? atraso : -(semilla % 5) - 1) : -(semilla % 2),
+              i == 0
+                  ? (atraso > 0 ? atraso : -(semilla % 5) - 1)
+                  : -(semilla % 2),
             ),
           ),
           marca(_mas(fin, (semilla + i) % 4)),

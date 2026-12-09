@@ -8,7 +8,7 @@ import '../../core/theme/tokens/app_spacing.dart';
 import '../../core/widgets/widgets.dart';
 import '../../features/perfil/presentation/recordatorios_sync.dart';
 import '../../features/vacaciones/presentation/solicitar_vacaciones_sheet.dart';
-import '../../features/vacaciones/presentation/vacaciones_providers.dart';
+import '../../shared/presentation/refrescar.dart';
 import '../router/app_destinations.dart';
 
 /// Contenedor de las pestañas principales con la barra inferior translúcida.
@@ -29,11 +29,10 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   void initState() {
     super.initState();
-    // Al volver a la app se consultan de nuevo las solicitudes: así se
-    // detectan los cambios de estado para el recordatorio de vacaciones.
-    _ciclo = AppLifecycleListener(
-      onResume: () => ref.invalidate(vacacionesProvider),
-    );
+    // Al volver a la app se revisa el día de negocio y se recargan los
+    // datos en uso (así se detectan cambios de estado de las solicitudes
+    // para su aviso).
+    _ciclo = AppLifecycleListener(onResume: () => refrescarTodo(ref));
   }
 
   @override
@@ -106,11 +105,14 @@ class _NavItem extends StatelessWidget {
     final color = selected
         ? context.colors.primary
         : context.colors.onSurfaceVariant;
+    // excludeSemantics oculta el toque del hijo: la acción se declara aquí
+    // para que TalkBack y VoiceOver puedan activar la pestaña.
     return Semantics(
       selected: selected,
       label: destination.label,
       excludeSemantics: true,
       button: true,
+      onTap: onTap,
       child: TapScale(
         onTap: onTap,
         child: Padding(

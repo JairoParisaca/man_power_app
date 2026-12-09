@@ -208,7 +208,6 @@ class CuentaVacaciones {
   final List<MovimientoVacaciones> movimientos;
 
   /// Días ya consumidos o ajustados (adquirido − saldo).
-  double get usados => totalAdquirido - saldo;
 
   PeriodoVacaciones? get periodoActual =>
       periodos.isEmpty ? null : periodos.last;
@@ -359,16 +358,20 @@ class SaldoVacaciones {
   final double pendientes;
 
   double get anual => cuenta.totalAdquirido;
-  double get usados => cuenta.usados;
 
-  /// Lo que todavía se puede pedir: saldo menos lo pendiente de aprobar.
+  /// Saldo oficial de la cuenta (puede ser negativo si hubo anticipos). Las
+  /// solicitudes pendientes no lo descuentan: el consumo se registra al
+  /// aprobar.
+  double get saldo => cuenta.saldo;
+
+  /// Estimación: saldo menos lo pendiente de aprobar (solo informativa).
   double get disponibles {
     final d = cuenta.saldo - pendientes;
     return d < 0 ? 0 : d;
   }
 
-  double get porcentajeDisponible =>
-      anual <= 0 ? 0 : (disponibles / anual).clamp(0, 1).toDouble();
+  double get porcentajeSaldo =>
+      anual <= 0 ? 0 : (saldo / anual).clamp(0, 1).toDouble();
 }
 
 /// Días a enviar para el rango [inicio]–[fin]: solo de lunes a viernes

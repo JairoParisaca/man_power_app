@@ -51,12 +51,17 @@ class InfoChipGrid extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  c.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+                // La etiqueta se achica antes que cortarse ("Entrada ·
+                // Esp. 07:30" en teléfonos angostos).
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    c.label,
+                    maxLines: 1,
+                    style: context.text.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
                 ),
                 Text(
