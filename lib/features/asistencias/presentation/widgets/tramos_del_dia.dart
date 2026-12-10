@@ -4,6 +4,9 @@ import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/tokens/app_spacing.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../domain/asistencia.dart';
+import '../../domain/jornada_en_vivo.dart';
+
+export '../../domain/jornada_en_vivo.dart' show TonoMarca;
 
 /// Ícono del tramo según su posición: amanecer para el primero, sol para el
 /// segundo y luna para los siguientes.
@@ -95,15 +98,23 @@ class TramosCompactos extends StatelessWidget {
 }
 
 /// Una píldora de marca: ícono, `Ent`/`Sal`, hora y si va resaltada.
-typedef PildoraMarca = (IconData, String, String, bool);
+/// Ícono, etiqueta, hora (`--:--` sin marcar) y tono de la marca.
+typedef PildoraMarca = (IconData, String, String, TonoMarca);
 
 /// Marcas del día como píldoras con ícono: "Ent 07:58", "Sal 12:03"…
 class MarcasEnPildoras extends StatelessWidget {
   const MarcasEnPildoras({super.key, required this.pildoras});
 
   /// Desde los tramos calculados por la API.
-  factory MarcasEnPildoras.deTramos(List<TramoJornada> tramos) {
+  /// [tonos] (uno por marca) reemplaza el resaltado por atraso de la API.
+  factory MarcasEnPildoras.deTramos(
+    List<TramoJornada> tramos, {
+    List<TonoMarca>? tonos,
+  }) {
     final ultimo = tramos.length - 1;
+    TonoMarca tono(int i, bool resaltar) => tonos != null && i < tonos.length
+        ? tonos[i]
+        : (resaltar ? TonoMarca.mal : TonoMarca.pendiente);
     return MarcasEnPildoras(
       pildoras: [
         for (final (i, t) in tramos.indexed) ...[
@@ -111,13 +122,13 @@ class MarcasEnPildoras extends StatelessWidget {
             iconoTramo(i),
             'Ent',
             Fmt.time(t.entradaRegistrada),
-            t.minutosAtraso > 0,
+            tono(i * 2, t.minutosAtraso > 0),
           ),
           (
             i == ultimo ? Icons.logout_rounded : Icons.restaurant_rounded,
             'Sal',
             Fmt.time(t.salidaRegistrada),
-            t.minutosSalidaAnticipada > 0,
+            tono(i * 2 + 1, t.minutosSalidaAnticipada > 0),
           ),
         ],
       ],
@@ -127,7 +138,11 @@ class MarcasEnPildoras extends StatelessWidget {
   /// Desde las marcas crudas (orden ascendente) cuando la API aún no calculó
   /// los tramos del día. Solo horas: el contrato prohíbe deducir entrada o
   /// salida por el orden. [esperadas] reserva huecos para las que faltan.
-  factory MarcasEnPildoras.deMarcas(List<DateTime> marcas, int esperadas) {
+  factory MarcasEnPildoras.deMarcas(
+    List<DateTime> marcas,
+    int esperadas, {
+    List<TonoMarca>? tonos,
+  }) {
     final total = marcas.length > esperadas ? marcas.length : esperadas;
     return MarcasEnPildoras(
       pildoras: [
@@ -136,7 +151,7 @@ class MarcasEnPildoras extends StatelessWidget {
             Icons.fingerprint_rounded,
             'Marca',
             i < marcas.length ? Fmt.clock(marcas[i]) : '--:--',
-            false,
+            tonos != null && i < tonos.length ? tonos[i] : TonoMarca.pendiente,
           ),
       ],
     );
@@ -149,15 +164,27 @@ class MarcasEnPildoras extends StatelessWidget {
     final colors = context.colors;
 
     Widget pildora(PildoraMarca p) {
-      final (icono, etiqueta, hora, resaltar) = p;
+      final (icono, etiqueta, hora, tono) = p;
       final registrada = !hora.startsWith('-');
+      final acento = switch (tono) {
+        TonoMarca.pendiente => null,
+        TonoMarca.bien => context.kais.success,
+        TonoMarca.tolerancia => context.kais.warning,
+        TonoMarca.falta => context.kais.pending,
+        TonoMarca.mal => colors.error,
+      };
       return Container(
         padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.sm,
           vertical: AppSpacing.sm,
         ),
         decoration: BoxDecoration(
-          color: registrada
+          color: acento != null
+              ? Color.alphaBlend(
+                  acento.withValues(alpha: 0.14),
+                  colors.surfaceContainerLow,
+                )
+              : registrada
               ? colors.surfaceContainerLow
               : colors.surfaceContainerLow.withValues(alpha: 0.5),
           borderRadius: AppRadius.lgAll,
@@ -167,7 +194,7 @@ class MarcasEnPildoras extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icono, size: 14, color: colors.primary),
+                Icon(icono, size: 14, color: acento ?? colors.primary),
                 const SizedBox(width: 2),
                 Text(
                   etiqueta,
@@ -181,11 +208,8 @@ class MarcasEnPildoras extends StatelessWidget {
             Text(
               hora,
               style: context.mono(
-                resaltar
-                    ? colors.error
-                    : registrada
-                    ? colors.onSurface
-                    : colors.onSurfaceVariant,
+                acento ??
+                    (registrada ? colors.onSurface : colors.onSurfaceVariant),
               ),
             ),
           ],

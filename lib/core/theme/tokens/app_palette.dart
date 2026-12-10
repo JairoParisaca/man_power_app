@@ -12,6 +12,15 @@ abstract final class AppPalette {
   static const Color success = Color(0xFF15803D);
   static const Color warning = Color(0xFFB45309);
 
+  /// Versiones claras para tema oscuro (se leen sobre fondo oscuro).
+  static const Color successDark = Color(0xFF4ADE80);
+  static const Color warningDark = Color(0xFFFB923C);
+
+  /// Amarillo de "pendiente": oscuro en tema claro para que se lea sobre
+  /// fondo blanco, brillante en tema oscuro.
+  static const Color pendingLight = Color(0xFF9A7B00);
+  static const Color pendingDark = Color(0xFFFACC15);
+
   // ── Modo claro ──────────────────────────────────────────────────────────
   static const ColorScheme light = ColorScheme(
     brightness: Brightness.light,

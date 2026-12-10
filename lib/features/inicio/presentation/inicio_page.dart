@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../../app/router/app_routes.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
+import '../../../core/utils/business_clock.dart';
 import '../../../core/utils/business_day.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
@@ -12,6 +16,7 @@ import '../../../shared/presentation/async_value_view.dart';
 import '../../../shared/presentation/empleado_header.dart';
 import '../../../shared/presentation/refrescar.dart';
 import '../../asistencias/domain/asistencia.dart';
+import '../../asistencias/domain/jornada_en_vivo.dart';
 import '../../asistencias/presentation/asistencias_providers.dart';
 import '../../asistencias/presentation/widgets/detalle_jornada_sheet.dart';
 import '../../asistencias/presentation/widgets/estado_asistencia_label.dart';
@@ -53,34 +58,6 @@ class InicioPage extends ConsumerWidget {
 
 // ── Jornada de hoy ─────────────────────────────────────────────────────────
 
-/// Estado visible de hoy según los tramos registrados.
-(String, IconData) _estadoHoy(DiaAsistencia? dia, int marcaciones) {
-  final tramos = dia?.tramos ?? const <TramoJornada>[];
-  if (tramos.isEmpty) {
-    return marcaciones == 0
-        ? ('Sin marcaciones hoy', Icons.radio_button_unchecked_rounded)
-        : (
-            marcaciones == 1
-                ? '1 marcación hoy'
-                : '$marcaciones marcaciones hoy',
-            Icons.check_circle_outline_rounded,
-          );
-  }
-  for (final t in tramos) {
-    final nombre = etiquetaTramo(t);
-    if (t.entradaRegistrada == null) {
-      return (
-        'Entrada $nombre pendiente',
-        Icons.radio_button_unchecked_rounded,
-      );
-    }
-    if (t.salidaRegistrada == null) {
-      return ('Turno $nombre activo', Icons.check_circle_outline_rounded);
-    }
-  }
-  return ('Jornada completada', Icons.task_alt_rounded);
-}
-
 class _JornadaHoySection extends ConsumerWidget {
   const _JornadaHoySection();
 
@@ -91,139 +68,470 @@ class _JornadaHoySection extends ConsumerWidget {
     // Plantilla mientras la API no calcula los tramos de hoy.
     final plantilla =
         ref.watch(tramosReferenciaProvider).value ?? const <TramoJornada>[];
+    final huecos = ref.watch(marcasHoyProvider) ?? const <int?>[];
+    final hoy = ref.watch(businessDayProvider);
     final colors = context.colors;
-    final variant = colors.onSurfaceVariant;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionHeader(
-          title: 'Hoy',
-          large: true,
-          trailing: CaptionText(Fmt.shortDay(ref.watch(businessDayProvider))),
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        AsyncValueView(
-          value: jornada,
-          onRetry: () => refrescarAsistencias(ref),
-          data: (dia) {
-            final marcas = marcaciones.value?.data ?? const <Marcacion>[];
-            // El contador usa el total de la API, no el tamaño de la página.
-            final (estado, icono) = _estadoHoy(
-              dia,
-              marcaciones.value?.total ?? marcas.length,
-            );
-            final entrada = dia?.entradaEsperada;
-            final salida = dia?.salidaEsperada;
-            final tramos = dia?.tramos ?? const <TramoJornada>[];
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: AsyncValueView(
+        value: jornada,
+        onRetry: () => refrescarAsistencias(ref),
+        data: (dia) {
+          final marcas = marcaciones.value?.data ?? const <Marcacion>[];
+          final tramos = dia?.tramos ?? const <TramoJornada>[];
+          final referencia = tramos.isNotEmpty ? tramos : plantilla;
+          final entrada = dia?.entradaEsperada;
 
-            final pausa = pausaEntreTramos(
-              tramos.isNotEmpty ? tramos : plantilla,
+          final exigibles = dia?.minutosExigibles ?? 0;
+          final duracionPlantilla = referencia.fold<int>(
+            0,
+            (s, t) =>
+                s +
+                minutoDeHora(t.finEsperado)! -
+                minutoDeHora(t.inicioEsperado)!,
+          );
+          final requeridos = exigibles > 0
+              ? exigibles
+              : duracionPlantilla > 0
+              ? duracionPlantilla
+              : jornadaPorDefectoMin;
+          final esperadas = <int?>[
+            for (final t in referencia) ...[
+              minutoDeHora(t.inicioEsperado),
+              minutoDeHora(t.finEsperado),
+            ],
+          ];
+          if (esperadas.isNotEmpty) {
+            esperadas[0] = minutoDeHora(entrada) ?? esperadas[0];
+          }
+
+          final Widget pildoras;
+          if (marcaciones.hasError && !marcaciones.hasValue && tramos.isEmpty) {
+            pildoras = Text(
+              'No se pudieron cargar las marcaciones de hoy.',
+              style: context.mono(colors.error),
             );
-            final dispositivo = marcas.isEmpty
+          } else if (huecos.isEmpty) {
+            pildoras = Text(
+              'Aún no hay marcaciones registradas hoy.',
+              style: context.mono(colors.onSurfaceVariant),
+            );
+          } else {
+            pildoras = const SizedBox.shrink();
+          }
+
+          return TapScale(
+            onTap: dia == null
                 ? null
-                : marcas.first.dispositivo;
-            final origen =
-                dispositivo ?? dia?.horarioNombre ?? 'Sin horario asignado';
-            // En pantallas angostas se recorta el origen, nunca el almuerzo.
-            final almuerzo = pausa == null
-                ? null
-                : ' · Almuerzo ${Fmt.timeRange(pausa.$1, pausa.$2, sep: '–')}';
-            final estiloContexto = context.text.bodyMedium?.copyWith(
-              color: variant,
-            );
-
-            return TapScale(
-              onTap: dia == null
-                  ? null
-                  : () => showDetalleJornadaSheet(context, dia),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            AnimatedSwitcher(
-                              duration: AppMotion.stateChange,
-                              child: StatusLabel(
-                                key: ValueKey(estado),
-                                label: estado,
-                                icon: icono,
-                                color: colors.primary,
-                                iconSize: 16,
-                              ),
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              (entrada == null || salida == null)
-                                  ? 'Sin horario'
-                                  : Fmt.timeRange(entrada, salida),
-                              style: context.text.displayMedium?.copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.fingerprint_rounded,
-                                  size: 16,
-                                  color: variant,
-                                ),
-                                const SizedBox(width: AppSpacing.xs),
-                                Expanded(
-                                  child: _LineaContexto(
-                                    origen: origen,
-                                    almuerzo: almuerzo,
-                                    style: estiloContexto,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
+                : () => showDetalleJornadaSheet(context, dia),
+            // Contador, porcentaje, línea de tiempo y colores dependen de la
+            // hora: se recalculan al cambiar cada minuto.
+            child: _CadaMinuto(
+              builder: (ahora) {
+                final tonos = tonosDeMarcas(
+                  huecos,
+                  esperadas: esperadas,
+                  ahora: ahora,
+                  minutosRequeridos: requeridos,
+                );
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text('Hoy', style: context.text.headlineLarge),
                         ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Icon(
-                        Icons.schedule_rounded,
-                        size: 24,
-                        color: colors.primary,
+                        _ChipEstado(
+                          estado: EstadoJornadaHoy.de(huecos),
+                          fecha: Fmt.shortDay(hoy),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    _Progreso(
+                      marcas: huecos,
+                      ahora: ahora,
+                      requeridos: requeridos,
+                    ),
+                    if (referencia.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      _LineaJornada(
+                        tramos: referencia,
+                        ahora: huecos.any((m) => m != null) ? ahora : null,
                       ),
                     ],
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  if (tramos.isNotEmpty)
-                    MarcasEnPildoras.deTramos(tramos)
-                  else if (marcaciones.hasError && !marcaciones.hasValue)
-                    Text(
-                      'No se pudieron cargar las marcaciones de hoy.',
-                      style: context.mono(colors.error),
-                    )
-                  else if (marcas.isNotEmpty || plantilla.isNotEmpty)
-                    // Sin tramos calculados, las marcas se muestran como
-                    // horas: su orden no dice si son entradas o salidas.
-                    MarcasEnPildoras.deMarcas([
-                      for (final m in marcas.reversed) m.fecha,
-                    ], plantilla.isEmpty ? 2 : plantilla.length * 2)
-                  else
-                    Text(
-                      'Aún no hay marcaciones registradas hoy.',
-                      style: context.mono(variant),
+                    const SizedBox(height: AppSpacing.md),
+                    if (huecos.isEmpty)
+                      pildoras
+                    else if (tramos.isNotEmpty)
+                      MarcasEnPildoras.deTramos(tramos, tonos: tonos)
+                    else
+                      MarcasEnPildoras.deMarcas(
+                        [for (final m in marcas.reversed) m.fecha],
+                        plantilla.isEmpty ? 2 : plantilla.length * 2,
+                        tonos: tonos,
+                      ),
+                  ],
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Situación de la jornada según cuántas marcas hay de las esperadas.
+enum EstadoJornadaHoy {
+  sinMarcas('Sin marcar'),
+  enJornada('En jornada'),
+  enPausa('En almuerzo'),
+  completa('Jornada completa');
+
+  const EstadoJornadaHoy(this.etiqueta);
+
+  final String etiqueta;
+
+  static EstadoJornadaHoy de(List<int?> marcas) {
+    final n = marcas.where((m) => m != null).length;
+    if (n == 0) return sinMarcas;
+    if (n >= marcas.length) return completa;
+    return n.isOdd ? enJornada : enPausa;
+  }
+}
+
+/// "● En jornada · Mié 9 dic": el punto late mientras se está trabajando.
+class _ChipEstado extends StatelessWidget {
+  const _ChipEstado({required this.estado, required this.fecha});
+
+  final EstadoJornadaHoy estado;
+  final String fecha;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final oscuro = Theme.of(context).brightness == Brightness.dark;
+    final punto = switch (estado) {
+      EstadoJornadaHoy.sinMarcas => colors.outline,
+      EstadoJornadaHoy.enJornada => context.kais.success,
+      EstadoJornadaHoy.enPausa => context.kais.pending,
+      EstadoJornadaHoy.completa => colors.primary,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: oscuro
+            ? colors.surfaceContainerHigh
+            : colors.surfaceContainerLowest,
+        borderRadius: AppRadius.fullAll,
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _Punto(color: punto, late: estado == EstadoJornadaHoy.enJornada),
+          const SizedBox(width: AppSpacing.xs),
+          Text(
+            '${estado.etiqueta} · $fecha',
+            style: context.text.labelSmall?.copyWith(color: colors.onSurface),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Punto extends StatefulWidget {
+  const _Punto({required this.color, required this.late});
+
+  final Color color;
+  final bool late;
+
+  @override
+  State<_Punto> createState() => _PuntoState();
+}
+
+class _PuntoState extends State<_Punto> with SingleTickerProviderStateMixin {
+  late final _latido = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1000),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _actualizar();
+  }
+
+  @override
+  void didUpdateWidget(_Punto old) {
+    super.didUpdateWidget(old);
+    _actualizar();
+  }
+
+  /// Late solo en jornada y si el sistema no pide reducir el movimiento.
+  void _actualizar() {
+    final animar = widget.late && !MediaQuery.disableAnimationsOf(context);
+    if (animar && !_latido.isAnimating) {
+      _latido.repeat(reverse: true);
+    } else if (!animar) {
+      _latido
+        ..stop()
+        ..value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _latido.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: Tween<double>(begin: 0.35, end: 1).animate(_latido),
+    child: Container(
+      width: 8,
+      height: 8,
+      decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
+    ),
+  );
+}
+
+/// "7h 32m trabajadas" con "94% de 8h" y "3/4 marcas" a la derecha.
+class _Progreso extends StatelessWidget {
+  const _Progreso({
+    required this.marcas,
+    required this.ahora,
+    required this.requeridos,
+  });
+
+  final List<int?> marcas;
+  final int ahora;
+  final int requeridos;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final variant = colors.onSurfaceVariant;
+    final minutos = minutosTrabajados(marcas, ahora: ahora);
+    final texto = horasMinutos(minutos);
+    final porcentaje = requeridos <= 0
+        ? 0
+        : (minutos * 100 / requeridos).floor();
+    final marcadas = marcas.where((m) => m != null).length;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Semantics(
+            label: '$texto trabajadas hoy',
+            excludeSemantics: true,
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: texto,
+                    style: context.text.displayMedium?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
+                  ),
+                  TextSpan(
+                    text: '  trabajadas',
+                    style: context.text.bodyMedium?.copyWith(color: variant),
+                  ),
                 ],
               ),
-            );
-          },
+              maxLines: 1,
+              overflow: TextOverflow.fade,
+              softWrap: false,
+            ),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$porcentaje% de ${Fmt.minutes(requeridos)}',
+              style: context.text.labelMedium?.copyWith(
+                color: colors.primary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 2),
+            if (marcas.isNotEmpty)
+              Text(
+                '$marcadas/${marcas.length} marcas',
+                style: context.text.labelSmall?.copyWith(color: variant),
+              ),
+          ],
         ),
       ],
     );
   }
+}
+
+/// Barra de la jornada: un bloque por tramo (proporcional a su duración)
+/// separado por las pausas, que se llena con el avance de la hora.
+/// Debajo: inicio, almuerzo y fin.
+class _LineaJornada extends StatelessWidget {
+  const _LineaJornada({required this.tramos, this.ahora});
+
+  final List<TramoJornada> tramos;
+
+  /// Minuto actual del día; `null` deja la barra vacía (sin marcas hoy).
+  final int? ahora;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final pista = colors.surfaceContainerHighest;
+    final pausa = pausaEntreTramos(tramos);
+    const r = Radius.circular(AppRadius.full);
+    final ultimo = tramos.length - 1;
+
+    final bloques = <Widget>[];
+    for (final (i, t) in tramos.indexed) {
+      final inicio = minutoDeHora(t.inicioEsperado)!;
+      final fin = minutoDeHora(t.finEsperado)!;
+      if (i > 0) {
+        final finAnterior = minutoDeHora(tramos[i - 1].finEsperado)!;
+        final hueco = inicio - finAnterior;
+        if (hueco > 0) {
+          bloques.add(
+            Expanded(
+              flex: hueco,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: pista,
+                  borderRadius: BorderRadius.circular(AppRadius.sm / 2),
+                ),
+              ),
+            ),
+          );
+        }
+      }
+      final avance = ahora == null || fin <= inicio
+          ? 0.0
+          : ((ahora! - inicio) / (fin - inicio)).clamp(0.0, 1.0);
+      final forma = BorderRadius.horizontal(
+        left: i == 0 ? r : Radius.zero,
+        right: i == ultimo ? r : Radius.zero,
+      );
+      bloques.add(
+        Expanded(
+          flex: math.max(1, fin - inicio),
+          child: ClipRRect(
+            borderRadius: forma,
+            child: ColoredBox(
+              color: pista,
+              child: FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: avance,
+                heightFactor: 1,
+                child: ColoredBox(color: colors.primary),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final estilo = context.mono(colors.onSurfaceVariant).copyWith(fontSize: 11);
+    return Semantics(
+      label: 'Progreso de la jornada',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 8,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, b) in bloques.indexed) ...[
+                  if (i > 0) const SizedBox(width: 4),
+                  b,
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Text(Fmt.time(tramos.first.inicioEsperado), style: estilo),
+              Expanded(
+                child: Text(
+                  pausa == null
+                      ? ''
+                      : 'Almuerzo ${Fmt.timeRange(pausa.$1, pausa.$2, sep: '–')}',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: estilo,
+                ),
+              ),
+              Text(Fmt.time(tramos.last.finEsperado), style: estilo),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Reconstruye [builder] con el minuto actual del día, al cambiar cada minuto.
+class _CadaMinuto extends StatefulWidget {
+  const _CadaMinuto({required this.builder});
+
+  final Widget Function(int ahora) builder;
+
+  @override
+  State<_CadaMinuto> createState() => _CadaMinutoState();
+}
+
+class _CadaMinutoState extends State<_CadaMinuto> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _programar();
+  }
+
+  void _programar() {
+    final ahora = BusinessClock.now();
+    _timer = Timer(
+      Duration(seconds: 60 - ahora.second, milliseconds: -ahora.millisecond),
+      () {
+        if (!mounted) return;
+        setState(() {});
+        _programar();
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(minutoDelDia(BusinessClock.now()));
 }
 
 // ── Vacaciones ─────────────────────────────────────────────────────────────
@@ -402,42 +710,6 @@ class _AsistenciasRecientesSection extends ConsumerWidget {
           },
         ),
       ],
-    );
-  }
-}
-
-/// "Biométrico principal · Almuerzo 12:00–13:00" en una línea: si no cabe se
-/// recorta el origen y el almuerzo queda entero (salvo que ni él solo quepa).
-class _LineaContexto extends StatelessWidget {
-  const _LineaContexto({required this.origen, this.almuerzo, this.style});
-
-  final String origen;
-  final String? almuerzo;
-  final TextStyle? style;
-
-  @override
-  Widget build(BuildContext context) {
-    Text linea(String t) =>
-        Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
-    final extra = almuerzo;
-    if (extra == null) return linea(origen);
-    return LayoutBuilder(
-      builder: (context, c) {
-        final medida = TextPainter(
-          text: TextSpan(text: extra, style: style),
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-          maxLines: 1,
-        )..layout();
-        final cabe = medida.width < c.maxWidth * 0.8;
-        medida.dispose();
-        return Row(
-          children: [
-            Flexible(child: linea(origen)),
-            if (cabe) linea(extra) else Flexible(child: linea(extra)),
-          ],
-        );
-      },
     );
   }
 }

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
+import '../../../core/utils/business_day.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../shared/presentation/async_value_view.dart';
@@ -68,7 +70,7 @@ class _AsistenciasPageState extends ConsumerState<AsistenciasPage> {
                 SectionHeader(
                   title: 'Asistencias',
                   large: true,
-                  trailing: CaptionText(Fmt.monthYear(periodo.fin)),
+                  trailing: _SelectorMes(mes: periodo.inicio),
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 AsyncValueView(
@@ -194,8 +196,8 @@ class _Resumen extends StatelessWidget {
             ),
             const SizedBox(width: AppSpacing.md),
             columna(
-              promedio == null ? '—' : '${promedio.round()}',
-              'Min/día',
+              promedio == null ? '—' : Fmt.minutes(promedio.round()),
+              'Hr/día',
               colors.onSurface,
             ),
           ],
@@ -283,7 +285,7 @@ class _Jornadas extends StatelessWidget {
           ],
         ),
         const SizedBox(height: AppSpacing.section),
-        const SectionHeader(title: 'Registros recientes'),
+        const SectionHeader(title: 'Registros'),
         const SizedBox(height: AppSpacing.md),
         if (visibles.isEmpty)
           const CaptionText('No hay registros con este filtro.')
@@ -602,4 +604,110 @@ class _PaginaBoton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// "Diciembre 2026 ⌄" en la cabecera: al tocarlo se elige otro mes.
+class _SelectorMes extends ConsumerWidget {
+  const _SelectorMes({required this.mes});
+
+  final DateTime mes;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = context.colors;
+    final elegido = ref.watch(mesAsistenciasProvider) != null;
+    final color = elegido ? colors.primary : colors.onSurfaceVariant;
+    return TapScale(
+      semanticLabel: 'Mes ${Fmt.monthYear(mes)}. Cambiar mes',
+      onTap: () => _elegirMes(context, ref, mes),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.xs,
+          AppSpacing.sm,
+          AppSpacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
+          borderRadius: AppRadius.fullAll,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              Fmt.monthYear(mes),
+              style: context.text.labelLarge?.copyWith(color: color),
+            ),
+            const SizedBox(width: 2),
+            Icon(Icons.expand_more_rounded, size: 18, color: color),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _elegirMes(
+  BuildContext context,
+  WidgetRef ref,
+  DateTime actual,
+) async {
+  final hoy = ref.read(businessDayProvider);
+  final elegido = await showAppBottomSheet<DateTime>(
+    context,
+    builder: (sheet) {
+      final colors = sheet.colors;
+      final meses = mesesDisponibles(hoy);
+      return BottomSheetLayout(
+        title: 'Elegir mes',
+        subtitle: const CaptionText('Asistencias de los últimos 12 meses'),
+        children: [
+          GroupedList(
+            children: [
+              for (final (i, m) in meses.indexed)
+                TapScale(
+                  semanticLabel: Fmt.monthYear(m),
+                  onTap: () => Navigator.of(sheet).pop(m),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.lg,
+                      vertical: AppSpacing.md,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            Fmt.monthYear(m),
+                            style: sheet.text.bodyLarge,
+                          ),
+                        ),
+                        if (i == 0)
+                          const Padding(
+                            padding: EdgeInsets.only(right: AppSpacing.sm),
+                            child: CaptionText('Mes actual'),
+                          ),
+                        SizedBox(
+                          width: 24,
+                          child:
+                              m.year == actual.year && m.month == actual.month
+                              ? Icon(
+                                  Icons.check_rounded,
+                                  size: 20,
+                                  color: colors.primary,
+                                )
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      );
+    },
+  );
+  if (elegido == null) return;
+  HapticFeedback.selectionClick();
+  ref.read(mesAsistenciasProvider.notifier).elegir(elegido);
 }

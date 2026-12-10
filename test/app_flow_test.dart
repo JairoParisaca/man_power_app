@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:man_power_app/core/widgets/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:man_power_app/app/app.dart';
@@ -46,13 +47,18 @@ Future<void> _pumpApp(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1170, 2532);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
+  // Con "reducir movimiento" el punto de "En jornada" no late y
+  // pumpAndSettle puede terminar.
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         ...appOverrides(
           prefs: prefs,
           config: const AppConfig(apiBaseUrl: 'https://test.local/api'),
-          info: const AppInfo(version: '1.0.2', publisher: 'jairo.fpl'),
+          info: const AppInfo(version: '1.0.5', publisher: 'jairo.fpl'),
         ),
         apiTransportProvider.overrideWithValue(
           _red = _Contador(FakeApiBackend()),
@@ -100,11 +106,28 @@ void main() {
     expect(find.textContaining('Almuerzo 12:00–13:00'), findsOneWidget);
     expect(find.text('Ent'), findsNWidgets(2));
     expect(_red.marcacionesDelMes, 0);
-    expect(find.text('07:30 – 16:30'), findsOneWidget);
+    // Línea de la jornada: inicio y fin en los extremos.
+    expect(find.text('07:30'), findsWidgets);
+    expect(find.text('16:30'), findsWidgets);
+    expect(find.textContaining('trabajadas'), findsOneWidget);
+    expect(find.textContaining('% de 8h'), findsOneWidget);
+    expect(find.textContaining(' · Mar 8 dic'), findsOneWidget);
 
     await tester.tap(find.text('Asistencias').last);
     await tester.pumpAndSettle();
-    expect(find.text('Registros recientes'), findsOneWidget);
+    expect(find.text('Registros'), findsOneWidget);
+    // El mes de la cabecera abre el selector con el mes actual marcado.
+    final selectorMes = find.byWidgetPredicate(
+      (w) => w is TapScale && (w.semanticLabel ?? '').contains('Cambiar mes'),
+    );
+    await tester.tap(selectorMes);
+    await tester.pumpAndSettle();
+    expect(find.text('Elegir mes'), findsOneWidget);
+    expect(find.text('Mes actual'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10)); // cerrar sin elegir
+    await tester.pumpAndSettle();
+    expect(find.text('Elegir mes'), findsNothing);
     // Jornadas no pide las marcaciones del mes: se cargan al abrir su vista.
     expect(_red.marcacionesDelMes, 0);
     await tester.tap(find.text('Marcaciones'));
@@ -151,7 +174,7 @@ void main() {
     await tester.tap(find.text('Perfil').last);
     await tester.pumpAndSettle();
     expect(find.text('jairo.fpl'), findsOneWidget);
-    expect(find.text('v1.0.2'), findsOneWidget);
+    expect(find.text('v1.0.5'), findsOneWidget);
     expect(find.textContaining('Rol '), findsOneWidget);
   });
 

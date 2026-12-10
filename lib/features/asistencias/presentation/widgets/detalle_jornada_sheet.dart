@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/tokens/app_spacing.dart';
+import '../../../../core/utils/business_day.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../../shared/presentation/tono_estado_style.dart';
 import '../../domain/asistencia.dart';
+import '../asistencias_providers.dart';
 import 'estado_asistencia_label.dart';
+import 'trabajado_en_vivo.dart';
 import 'tramos_del_dia.dart';
 
 /// Abre el detalle completo de una jornada.
@@ -18,15 +22,26 @@ Future<void> showDetalleJornadaSheet(BuildContext context, DiaAsistencia dia) =>
 
 /// Detalle de una jornada: tiempo trabajado, datos clave en rejilla, tramos
 /// con ícono y observaciones.
-class DetalleJornadaSheet extends StatelessWidget {
+class DetalleJornadaSheet extends ConsumerWidget {
   const DetalleJornadaSheet({super.key, required this.dia});
 
   final DiaAsistencia dia;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.colors;
     final variant = colors.onSurfaceVariant;
+    // Hoy la API puede no haber calculado aún la jornada: el tiempo
+    // trabajado se calcula en vivo con las marcas, igual que en Inicio.
+    final esHoy = DateUtils.isSameDay(
+      dia.fecha,
+      ref.watch(businessDayProvider),
+    );
+    final enVivo = esHoy ? ref.watch(marcasHoyProvider) : null;
+    final marcadasHoy = enVivo?.where((m) => m != null).length ?? 0;
+    final cantidad = (dia.cantidadMarcaciones ?? 0) > 0 || marcadasHoy == 0
+        ? dia.cantidadMarcaciones
+        : marcadasHoy;
 
     String min(int? m) => m == null ? '—' : Fmt.minutes(m);
     String hora(TimeOfDay? t) => t == null ? '—' : Fmt.time(t);
@@ -68,9 +83,7 @@ class DetalleJornadaSheet extends StatelessWidget {
       InfoChip(
         icon: Icons.fingerprint_rounded,
         label: 'Marcaciones',
-        value: dia.cantidadMarcaciones == null
-            ? '—'
-            : '${dia.cantidadMarcaciones} · BO',
+        value: cantidad == null ? '—' : '$cantidad · BO',
         mono: true,
       ),
       InfoChip(
@@ -94,13 +107,19 @@ class DetalleJornadaSheet extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Text(
-                min(dia.minutosTrabajados),
-                style: context.text.displayMedium?.copyWith(
-                  color: colors.primary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
+              child: marcadasHoy > 0
+                  ? TrabajadoEnVivo(
+                      marcas: enVivo!,
+                      color: colors.primary,
+                      sufijo: null,
+                    )
+                  : Text(
+                      min(dia.minutosTrabajados),
+                      style: context.text.displayMedium?.copyWith(
+                        color: colors.primary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
             ),
             EstadoAsistenciaLabel(dia: dia),
           ],

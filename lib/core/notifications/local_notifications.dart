@@ -13,6 +13,14 @@ abstract interface class LocalNotifications {
   /// Pide permiso al sistema (Android 13+ / iOS). `true` si se concedió.
   Future<bool> pedirPermiso();
 
+  /// `true` si los avisos pueden sonar a la hora exacta. En Android 14+ hace
+  /// falta el permiso "Alarmas y recordatorios"; sin él, Android puede
+  /// retrasarlos hasta una hora.
+  Future<bool> avisosExactos();
+
+  /// Abre el ajuste del sistema "Alarmas y recordatorios" de la app.
+  Future<void> pedirAvisosExactos();
+
   /// Repite cada semana el [diaSemana] (1 = lunes) a la [hora] indicada.
   Future<void> programarSemanal({
     required int id,
@@ -124,15 +132,24 @@ class PluginLocalNotifications implements LocalNotifications {
     );
   }
 
+  AndroidFlutterLocalNotificationsPlugin? get _android => _plugin
+      .resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin
+      >();
+
+  @override
+  Future<bool> avisosExactos() async =>
+      await _android?.canScheduleExactNotifications() ?? true;
+
+  @override
+  Future<void> pedirAvisosExactos() async {
+    await _android?.requestExactAlarmsPermission();
+  }
+
   /// Exacto si el sistema lo permite (un aviso de entrada no sirve con horas
   /// de retraso); si no, inexacto (Android 14+ sin permiso de alarmas).
   Future<AndroidScheduleMode> _modoAndroid() async {
-    final android = _plugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >();
-    final exacto = await android?.canScheduleExactNotifications() ?? true;
-    return exacto
+    return await avisosExactos()
         ? AndroidScheduleMode.exactAllowWhileIdle
         : AndroidScheduleMode.inexactAllowWhileIdle;
   }
@@ -167,6 +184,12 @@ class SilentLocalNotifications implements LocalNotifications {
   Future<bool> pedirPermiso() async => true;
 
   @override
+  Future<bool> avisosExactos() async => true;
+
+  @override
+  Future<void> pedirAvisosExactos() async {}
+
+  @override
   Future<void> programarSemanal({
     required int id,
     required int diaSemana,
@@ -188,4 +211,10 @@ class SilentLocalNotifications implements LocalNotifications {
 
 final localNotificationsProvider = Provider<LocalNotifications>(
   (ref) => PluginLocalNotifications(),
+);
+
+/// Si los avisos pueden sonar a la hora exacta. Se vuelve a consultar al
+/// regresar a la app (p. ej. desde el ajuste del sistema).
+final avisosExactosProvider = FutureProvider.autoDispose<bool>(
+  (ref) => ref.watch(localNotificationsProvider).avisosExactos(),
 );

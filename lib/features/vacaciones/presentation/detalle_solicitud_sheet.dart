@@ -260,6 +260,16 @@ class DetalleSolicitudSheet extends ConsumerWidget {
           if (s.motivoResolucion != null)
             nota(Icons.info_outline_rounded, s.motivoResolucion!),
         ],
+        // Pendiente o aprobada pero ya iniciada: la API no permite editarla
+        // ni anularla (debe ser antes de fechaDesde).
+        if (!acciones.alguna &&
+            s.estado.activa &&
+            !s.noIniciada(BusinessClock.today()))
+          nota(
+            Icons.lock_clock_outlined,
+            'Las vacaciones ya empezaron el ${Fmt.date(s.fechaDesde)}: '
+            'ya no se pueden editar ni anular.',
+          ),
         if (acciones.alguna) ...[
           const SizedBox(height: AppSpacing.lg),
           Row(

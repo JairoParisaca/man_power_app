@@ -24,6 +24,14 @@ class _Notificaciones implements LocalNotifications {
   @override
   Future<bool> pedirPermiso() async => true;
 
+  bool exactos = true;
+
+  @override
+  Future<bool> avisosExactos() async => exactos;
+
+  @override
+  Future<void> pedirAvisosExactos() async {}
+
   @override
   Future<void> programarSemanal({
     required int id,
@@ -31,7 +39,12 @@ class _Notificaciones implements LocalNotifications {
     required TimeOfDay hora,
     required String titulo,
     required String cuerpo,
-  }) async => programadas[id] = (diaSemana, hora, titulo);
+  }) async {
+    veces++;
+    programadas[id] = (diaSemana, hora, titulo);
+  }
+
+  int veces = 0;
 
   @override
   Future<void> mostrar({
@@ -109,5 +122,44 @@ void main() {
         .anularSolicitud(25, motivo: 'Cambio de planes');
     await _esperar();
     expect(notis.mostradas, ['Solicitud #25 anulada']);
+  });
+
+  test('al conceder alarmas exactas se reprograman los avisos', () async {
+    BusinessClock.nowUtc = () => DateTime.utc(2026, 12, 8, 15);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final notis = _Notificaciones()..exactos = false;
+    final container = ProviderContainer(
+      overrides: [
+        ...appOverrides(
+          prefs: prefs,
+          config: const AppConfig(apiBaseUrl: 'https://test.local/api'),
+        ),
+        apiTransportProvider.overrideWithValue(
+          FakeApiBackend(latency: Duration.zero),
+        ),
+        tokenStorageProvider.overrideWithValue(MemoryTokenStorage()),
+        localNotificationsProvider.overrideWithValue(notis),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(authControllerProvider.future);
+    await container
+        .read(authControllerProvider.notifier)
+        .signIn('mgarcia', 'secreto');
+    container.listen(recordatoriosSyncProvider, (_, _) {});
+    await container.read(tramosReferenciaProvider.future);
+    await container.read(recordatoriosProvider.future);
+    expect(await container.read(avisosExactosProvider.future), isFalse);
+    await _esperar();
+    final antes = notis.veces;
+    expect(antes, greaterThan(0));
+
+    // El usuario vuelve del ajuste con el permiso concedido.
+    notis.exactos = true;
+    container.invalidate(avisosExactosProvider);
+    expect(await container.read(avisosExactosProvider.future), isTrue);
+    await _esperar();
+    expect(notis.veces, greaterThan(antes));
   });
 }

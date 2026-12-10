@@ -85,6 +85,8 @@ final recordatoriosSyncProvider = Provider.autoDispose<void>((ref) {
 
   final preferencias = ref.watch(recordatoriosProvider).value;
   final tramos = ref.watch(tramosReferenciaProvider).value;
+  // Al conceder "Alarmas y recordatorios" se reprograman como exactos.
+  ref.watch(avisosExactosProvider.select((v) => v.value));
   if (preferencias == null || tramos == null) return;
   unawaited(_programarJornada(notificaciones, preferencias, tramos));
 });

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/notifications/local_notifications.dart';
+
 import '../../../core/config/app_info.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/tokens/app_spacing.dart';
@@ -176,12 +178,25 @@ class _RecordatoriosSection extends ConsumerWidget {
     final pausa = pausaEntreTramos(tramos);
     final almuerzo = pausa == null ? null : Fmt.timeRange(pausa.$1, pausa.$2);
 
+    final notificaciones = ref.read(localNotificationsProvider);
+    // Solo entrada y almuerzo dependen de la hora; el de vacaciones no.
+    final conHora = recordatorios.entradaManana || recordatorios.almuerzo;
+    final sinExactos =
+        conHora && ref.watch(avisosExactosProvider).value == false;
+
     Widget toggle(
       bool valor,
-      Recordatorios Function(Recordatorios, bool) cambio,
-    ) => AppToggle(
+      Recordatorios Function(Recordatorios, bool) cambio, {
+      bool porHora = false,
+    }) => AppToggle(
       value: valor,
-      onChanged: (v) => controller.actualizar((r) => cambio(r, v)),
+      onChanged: (v) async {
+        await controller.actualizar((r) => cambio(r, v));
+        if (!v || !porHora) return;
+        if (await notificaciones.avisosExactos()) return;
+        if (!context.mounted) return;
+        await _pedirAvisosExactos(context, notificaciones);
+      },
     );
 
     return GroupedList(
@@ -194,6 +209,7 @@ class _RecordatoriosSection extends ConsumerWidget {
           trailing: toggle(
             recordatorios.entradaManana,
             (r, v) => r.copyWith(entradaManana: v),
+            porHora: true,
           ),
         ),
         GroupedTile(
@@ -203,6 +219,7 @@ class _RecordatoriosSection extends ConsumerWidget {
           trailing: toggle(
             recordatorios.almuerzo,
             (r, v) => r.copyWith(almuerzo: v),
+            porHora: true,
           ),
         ),
         GroupedTile(
@@ -213,9 +230,39 @@ class _RecordatoriosSection extends ConsumerWidget {
             (r, v) => r.copyWith(estadoVacaciones: v),
           ),
         ),
+        if (sinExactos)
+          GroupedTile(
+            icon: Icons.schedule_rounded,
+            iconColor: context.kais.warning,
+            title: 'Los avisos pueden llegar tarde',
+            subtitle: 'Permite «Alarmas y recordatorios»',
+            trailing: Icon(
+              Icons.chevron_right_rounded,
+              color: context.colors.onSurfaceVariant,
+            ),
+            onTap: () => notificaciones.pedirAvisosExactos(),
+          ),
       ],
     );
   }
+}
+
+/// Explica por qué hace falta el permiso y abre el ajuste del sistema.
+Future<void> _pedirAvisosExactos(
+  BuildContext context,
+  LocalNotifications notificaciones,
+) async {
+  final permitir = await showConfirmDialog(
+    context,
+    title: 'Avisos a la hora exacta',
+    message:
+        'Para que el recordatorio llegue a tiempo, permite «Alarmas y '
+        'recordatorios» para KAIS en el ajuste que se abrirá. Sin ese '
+        'permiso, Android puede retrasarlo hasta una hora.',
+    confirmLabel: 'Permitir',
+    cancelLabel: 'Ahora no',
+  );
+  if (permitir) await notificaciones.pedirAvisosExactos();
 }
 
 class _Cuenta extends ConsumerWidget {

@@ -12,6 +12,7 @@ class KaisColors extends ThemeExtension<KaisColors> {
     required this.brand,
     required this.success,
     required this.warning,
+    required this.pending,
     required this.onTime,
     required this.late,
     required this.glass,
@@ -23,6 +24,9 @@ class KaisColors extends ThemeExtension<KaisColors> {
   final Color brand;
   final Color success;
   final Color warning;
+
+  /// Algo que aún falta hacer hoy (p. ej. la marca de salida): amarillo.
+  final Color pending;
 
   /// Estado "A tiempo" / "Aprobada".
   final Color onTime;
@@ -41,6 +45,7 @@ class KaisColors extends ThemeExtension<KaisColors> {
     brand: AppPalette.kaisGreen,
     success: AppPalette.success,
     warning: AppPalette.warning,
+    pending: AppPalette.pendingLight,
     onTime: AppPalette.light.primary,
     late: AppPalette.light.error,
     glass: AppPalette.light.surface.withValues(alpha: 0.8),
@@ -51,8 +56,9 @@ class KaisColors extends ThemeExtension<KaisColors> {
 
   static final KaisColors dark = KaisColors(
     brand: AppPalette.kaisGreen,
-    success: AppPalette.success,
-    warning: AppPalette.warning,
+    success: AppPalette.successDark,
+    warning: AppPalette.warningDark,
+    pending: AppPalette.pendingDark,
     onTime: AppPalette.dark.primary,
     late: AppPalette.dark.error,
     glass: AppPalette.dark.surface.withValues(alpha: 0.8),
@@ -66,6 +72,7 @@ class KaisColors extends ThemeExtension<KaisColors> {
     Color? brand,
     Color? success,
     Color? warning,
+    Color? pending,
     Color? onTime,
     Color? late,
     Color? glass,
@@ -77,6 +84,7 @@ class KaisColors extends ThemeExtension<KaisColors> {
       brand: brand ?? this.brand,
       success: success ?? this.success,
       warning: warning ?? this.warning,
+      pending: pending ?? this.pending,
       onTime: onTime ?? this.onTime,
       late: late ?? this.late,
       glass: glass ?? this.glass,
@@ -93,6 +101,7 @@ class KaisColors extends ThemeExtension<KaisColors> {
       brand: Color.lerp(brand, other.brand, t)!,
       success: Color.lerp(success, other.success, t)!,
       warning: Color.lerp(warning, other.warning, t)!,
+      pending: Color.lerp(pending, other.pending, t)!,
       onTime: Color.lerp(onTime, other.onTime, t)!,
       late: Color.lerp(late, other.late, t)!,
       glass: Color.lerp(glass, other.glass, t)!,

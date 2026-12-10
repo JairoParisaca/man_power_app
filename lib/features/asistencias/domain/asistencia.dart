@@ -16,6 +16,12 @@ class PeriodoAsistencia {
   factory PeriodoAsistencia.mesHasta(DateTime dia) =>
       PeriodoAsistencia(DateTime(dia.year, dia.month), DateUtils.dateOnly(dia));
 
+  /// Mes completo de [mes], del día 1 al último.
+  factory PeriodoAsistencia.mesCompleto(DateTime mes) => PeriodoAsistencia(
+    DateTime(mes.year, mes.month),
+    DateTime(mes.year, mes.month + 1, 0),
+  );
+
   /// Últimos [dias] días hasta [dia], ambos incluidos.
   factory PeriodoAsistencia.ultimosDias(DateTime dia, int dias) =>
       PeriodoAsistencia(

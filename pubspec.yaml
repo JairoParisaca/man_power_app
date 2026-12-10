@@ -1,7 +1,7 @@
 name: man_power_app
 description: "KAIS Bienestar Laboral - app de autoservicio para empleados."
 publish_to: 'jairo.fpl'
-version: 1.0.2+3
+version: 1.0.5+6
 
 environment:
   sdk: ^3.13.0

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,6 +15,25 @@ class KaisApp extends ConsumerWidget {
   /// Límite de escalado de texto: respeta la preferencia del sistema sin
   /// romper el diseño con tamaños extremos.
   static const _maxTextScale = 1.35;
+
+  /// Barras de estado y de navegación (atrás / inicio / recientes)
+  /// transparentes sobre el fondo de la app, con íconos que siguen el tema.
+  /// Sin el velo de contraste que Android pone sobre la navegación de 3
+  /// botones, que en modo oscuro se veía como una franja blanca.
+  static SystemUiOverlayStyle _barrasDelSistema(Brightness tema) {
+    final oscuro = tema == Brightness.dark;
+    final iconos = oscuro ? Brightness.light : Brightness.dark;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: iconos,
+      statusBarBrightness: tema,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarIconBrightness: iconos,
+      systemNavigationBarContrastEnforced: false,
+      systemStatusBarContrastEnforced: false,
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -32,9 +52,12 @@ class KaisApp extends ConsumerWidget {
       locale: const Locale('es'),
       supportedLocales: const [Locale('es'), Locale('es', 'MX'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      builder: (context, child) => MediaQuery.withClampedTextScaling(
-        maxScaleFactor: _maxTextScale,
-        child: child!,
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: _barrasDelSistema(Theme.of(context).brightness),
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: _maxTextScale,
+          child: child!,
+        ),
       ),
     );
   }
