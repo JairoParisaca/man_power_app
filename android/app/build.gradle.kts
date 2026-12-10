@@ -1,7 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Firma propia de KAIS: datos en android/key.properties (fuera de Git).
+// Sin ese archivo, una compilación release se detiene con error: nunca se
+// publica una versión firmada con la clave de depuración.
+val firmaKais = rootProject.file("key.properties")
+val propiedadesFirma = Properties().apply {
+    if (firmaKais.exists()) firmaKais.inputStream().use { load(it) }
 }
 
 android {
@@ -32,12 +42,39 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (firmaKais.exists()) {
+            create("release") {
+                keyAlias = propiedadesFirma.getProperty("keyAlias")
+                keyPassword = propiedadesFirma.getProperty("keyPassword")
+                storeFile = file(propiedadesFirma.getProperty("storeFile"))
+                storePassword = propiedadesFirma.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Sin key.properties se deja la de depuración solo para que Gradle
+            // pueda configurar el proyecto; la tarea release falla abajo.
+            signingConfig = if (firmaKais.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val compilaRelease = allTasks.any {
+        it.project == project && it.name.contains("Release")
+    }
+    if (compilaRelease && !firmaKais.exists()) {
+        throw GradleException(
+            "Falta android/key.properties: la versión release debe firmarse " +
+                "con la clave de KAIS (ver android/app/build.gradle.kts).",
+        )
     }
 }
 
