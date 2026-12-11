@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,16 @@ import '../../../shared/domain/avisos/aviso.dart';
 import '../data/plataforma_actualizacion.dart';
 import '../data/releases_repository.dart';
 import '../domain/version_publicada.dart';
+
+/// Si la consulta falla (sin red, GitHub lento) se reintenta sola tras
+/// estas esperas.
+final reintentosActualizacionProvider = Provider<List<Duration>>(
+  (ref) => const [
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+  ],
+);
 
 final plataformaActualizacionProvider = Provider<PlataformaActualizacion>(
   (ref) => CanalActualizacion(
@@ -80,34 +91,52 @@ class EstadoActualizacion {
 /// Revisa si hay una versión nueva en GitHub y la descarga, verifica e
 /// instala. Solo Android; en otras plataformas no hace nada.
 class ActualizacionController extends Notifier<EstadoActualizacion> {
-  static const intervalo = Duration(hours: 6);
+  /// Al volver del segundo plano se consulta si pasó al menos esto desde la
+  /// última consulta correcta. Al abrir la app se consulta siempre.
+  static const intervalo = Duration(minutes: 30);
+
   static const _claveRevision = 'actualizacion-revisada';
 
   PlataformaActualizacion get _plataforma =>
       ref.read(plataformaActualizacionProvider);
 
-  @override
-  EstadoActualizacion build() => const EstadoActualizacion();
+  Timer? _reintento;
+  int _fallos = 0;
+  Future<void>? _enCurso;
 
-  /// Consulta `version.json` (como mucho cada [intervalo], salvo
-  /// [forzar]). Sin red o con un archivo dañado no cambia nada.
-  Future<void> revisar({bool forzar = false}) async {
-    if (!_plataforma.disponible) return;
-    final prefs = ref.read(sharedPreferencesProvider);
-    final ahora = DateTime.now();
-    final ultima = prefs.getInt(_claveRevision);
+  @override
+  EstadoActualizacion build() {
+    ref.onDispose(() => _reintento?.cancel());
+    return const EstadoActualizacion();
+  }
+
+  /// Consulta `version.json`. Con [forzar] (al abrir la app o a mano) siempre;
+  /// si no, solo si la última consulta correcta tiene más de [intervalo].
+  /// Si falla, se reintenta sola (ver [reintentosActualizacionProvider]).
+  Future<void> revisar({bool forzar = false}) {
+    if (!_plataforma.disponible) return Future.value();
+    if (_enCurso case final enCurso?) return enCurso;
+    final ultima = ref.read(sharedPreferencesProvider).getInt(_claveRevision);
     if (!forzar &&
-        state.disponible == null &&
         ultima != null &&
-        ahora.difference(DateTime.fromMillisecondsSinceEpoch(ultima)) <
+        DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ultima)) <
             intervalo) {
-      return;
+      return Future.value();
     }
+    return _enCurso = _consultar().whenComplete(() => _enCurso = null);
+  }
+
+  Future<void> _consultar() async {
+    _reintento?.cancel();
+    final ahora = DateTime.now();
     try {
       final version = await ref.read(releasesRepositoryProvider).ultima();
       final instalada = await _plataforma.versionCode();
       final apk = version.apkPara(await _plataforma.abis());
-      await prefs.setInt(_claveRevision, ahora.millisecondsSinceEpoch);
+      await ref
+          .read(sharedPreferencesProvider)
+          .setInt(_claveRevision, ahora.millisecondsSinceEpoch);
+      _fallos = 0;
       if (!ref.mounted) return;
       if (apk == null || !version.esMasNuevaQue(instalada)) {
         state = const EstadoActualizacion();
@@ -120,9 +149,15 @@ class ActualizacionController extends Notifier<EstadoActualizacion> {
         detectada: ahora,
       );
     } on Object {
-      // Sin conexión o GitHub no responde: se intenta en la próxima visita.
-      if (ref.mounted && state.disponible == null) {
+      if (!ref.mounted) return;
+      if (state.disponible == null) {
         state = const EstadoActualizacion(sinRevisar: true);
+      }
+      final reintentos = ref.read(reintentosActualizacionProvider);
+      if (_fallos < reintentos.length) {
+        _reintento = Timer(reintentos[_fallos++], () {
+          if (ref.mounted) revisar(forzar: true);
+        });
       }
     }
   }
@@ -212,7 +247,8 @@ final avisosActualizacionProvider = Provider.autoDispose<List<Aviso>>((ref) {
     Aviso(
       fuente: 'app',
       evento: 'version-${version.build}',
-      nivel: NivelAviso.normal,
+      // Importante: la mascota lo dice aunque ya haya hablado en la visita.
+      nivel: NivelAviso.importante,
       tono: TonoAviso.informacion,
       frase: '¡Hay una versión nueva de KAIS!',
       titulo: 'Versión ${version.versionName} disponible',

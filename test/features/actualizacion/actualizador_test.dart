@@ -10,6 +10,7 @@ import 'package:man_power_app/features/actualizacion/data/plataforma_actualizaci
 import 'package:man_power_app/features/actualizacion/data/releases_repository.dart';
 import 'package:man_power_app/features/actualizacion/domain/version_publicada.dart';
 import 'package:man_power_app/features/actualizacion/presentation/actualizacion_providers.dart';
+import 'package:man_power_app/shared/domain/avisos/aviso.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _apkUrl =
@@ -63,10 +64,15 @@ class _Plataforma implements PlataformaActualizacion {
   Future<void> abrirUrl(String url) async => urls.add(url);
 }
 
+var _fallar = false;
+var _consultas = 0;
+
 Future<(ProviderContainer, _Plataforma)> _crear({
   required Map<String, dynamic> json,
   List<int>? apk,
 }) async {
+  _fallar = false;
+  _consultas = 0;
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final dir = await Directory.systemTemp.createTemp('kais-act');
@@ -74,6 +80,8 @@ Future<(ProviderContainer, _Plataforma)> _crear({
   final plataforma = _Plataforma(dir);
   final cliente = MockClient((r) async {
     if (r.url.toString() == ReleasesRepository.versionJson) {
+      _consultas++;
+      if (_fallar) return http.Response('', 503);
       return http.Response(jsonEncode(json), 200);
     }
     if (r.url.toString() == _apkUrl) {
@@ -86,6 +94,9 @@ Future<(ProviderContainer, _Plataforma)> _crear({
       sharedPreferencesProvider.overrideWithValue(prefs),
       plataformaActualizacionProvider.overrideWithValue(plataforma),
       releasesRepositoryProvider.overrideWithValue(ReleasesRepository(cliente)),
+      reintentosActualizacionProvider.overrideWithValue(const [
+        Duration(milliseconds: 20),
+      ]),
     ],
   );
   addTearDown(c.dispose);
@@ -166,5 +177,36 @@ void main() {
     final (c, plataforma) = await _crear(json: _versionJson());
     await c.read(actualizacionProvider.notifier).abrirPagina();
     expect(plataforma.urls.single, ReleasesRepository.pagina);
+  });
+
+  test('al abrir consulta siempre; al volver, solo tras media hora', () async {
+    final (c, _) = await _crear(json: _versionJson(build: 6));
+    final ctrl = c.read(actualizacionProvider.notifier);
+    await ctrl.revisar(forzar: true);
+    await ctrl.revisar(forzar: true);
+    expect(_consultas, 2);
+    await ctrl.revisar();
+    expect(_consultas, 2);
+  });
+
+  test('si falla, reintenta sola y encuentra la versión nueva', () async {
+    final (c, _) = await _crear(json: _versionJson());
+    _fallar = true;
+    await c.read(actualizacionProvider.notifier).revisar(forzar: true);
+    expect(c.read(actualizacionProvider).sinRevisar, isTrue);
+
+    _fallar = false;
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(c.read(avisosActualizacionProvider), hasLength(1));
+    expect(_consultas, 2);
+  });
+
+  test('el aviso es importante: la mascota lo dice aunque ya habló', () async {
+    final (c, _) = await _crear(json: _versionJson());
+    await c.read(actualizacionProvider.notifier).revisar(forzar: true);
+    expect(
+      c.read(avisosActualizacionProvider).single.nivel,
+      NivelAviso.importante,
+    );
   });
 }

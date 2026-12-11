@@ -151,6 +151,23 @@ void main() {
     await _esperarCierre(tester);
   });
 
+  testWidgets('un aviso importante que llega después lo dice igual', (
+    tester,
+  ) async {
+    final c = await _montar(tester, avisos: [_aviso('uno')]);
+    await _esperarCierre(tester);
+
+    // P. ej. la versión nueva encontrada mientras usas la app.
+    c.read(_fuente.notifier).valor = [
+      _aviso('uno'),
+      _aviso('version', nivel: NivelAviso.importante),
+    ];
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Frase version'), findsOneWidget);
+    await _esperarCierre(tester);
+  });
+
   testWidgets('si la frase no cabe completa, no habla y queda el contador', (
     tester,
   ) async {

@@ -158,19 +158,25 @@ class NubeController extends Notifier<Aviso?> {
     return null;
   }
 
-  /// El aviso que hablaría ahora, si puede hablar en esta visita.
+  /// El aviso que hablaría ahora. Habla una vez por visita, salvo los avisos
+  /// críticos e importantes que llegan después (p. ej. una versión nueva
+  /// encontrada mientras usas la app): esos los dice igual, una vez cada uno.
   Aviso? candidato() {
-    if (_hablo) return null;
     final estados = ref.read(estadosAvisosProvider);
     for (final a in ref.read(avisosProvider)) {
       final e = estados[a.id] ?? const EstadoAviso();
-      if (a.puedeHablar && !e.hablado && !e.leido) return a;
+      if (!a.puedeHablar || e.hablado || e.leido) continue;
+      if (_hablo && !_insiste(a)) continue;
+      return a;
     }
     return null;
   }
 
+  static bool _insiste(Aviso a) =>
+      a.nivel == NivelAviso.critico || a.nivel == NivelAviso.importante;
+
   void hablar(Aviso aviso) {
-    if (_hablo) return;
+    if (_hablo && !_insiste(aviso)) return;
     _hablo = true;
     ref.read(estadosAvisosProvider.notifier).marcarHablado(aviso.id);
     state = aviso;

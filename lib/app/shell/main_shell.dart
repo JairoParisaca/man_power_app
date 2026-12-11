@@ -14,6 +14,7 @@ import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/avisos/presentation/avisos_providers.dart';
 import '../../features/avisos/presentation/mascota_flotante.dart';
 import '../../features/perfil/presentation/recordatorios_sync.dart';
+import '../avisos/anunciar_actualizacion.dart';
 import '../avisos/anunciar_vacaciones.dart';
 import '../../features/vacaciones/presentation/solicitar_vacaciones_sheet.dart';
 import '../../shared/presentation/mascota/mascota_avatar.dart';
@@ -49,15 +50,18 @@ class _MainShellState extends ConsumerState<MainShell>
     // Al volver a la app se revisa el día de negocio y se recargan los
     // datos en uso (así se detectan cambios de estado de las solicitudes
     // para su aviso).
-    // También se busca una versión nueva (como mucho cada 6 horas).
+    // También se busca una versión nueva (si pasó más de media hora).
     _ciclo = AppLifecycleListener(
       onResume: () {
         refrescarTodo(ref);
         ref.read(actualizacionProvider.notifier).revisar();
       },
     );
+    // Al entrar a la app siempre se consulta si hay una versión nueva.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(actualizacionProvider.notifier).revisar();
+      if (mounted) {
+        ref.read(actualizacionProvider.notifier).revisar(forzar: true);
+      }
     });
   }
 
@@ -156,6 +160,7 @@ class _MainShellState extends ConsumerState<MainShell>
   Widget build(BuildContext context) {
     ref.watch(recordatoriosSyncProvider);
     ref.watch(anunciarVacacionesProvider);
+    ref.watch(anunciarActualizacionProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) => _medirBarra());
     // La acción central (+) se inserta a la mitad de las pestañas.
     final mitad = (appDestinations.length / 2).ceil();

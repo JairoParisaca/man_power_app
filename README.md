@@ -262,8 +262,11 @@ shared/              contrato Aviso y MascotaAvatar — no importa features/
 ## Actualizaciones (Android)
 
 La app busca versiones nuevas en los **releases públicos de GitHub**
-(`devkais/man_power_app`) al abrirse y al volver del segundo plano (como
-mucho cada 6 horas). También se puede buscar a mano en Perfil > Versión de
+(`devkais/man_power_app`) **siempre al abrirse** y al volver del segundo
+plano (si pasó más de media hora). Si la consulta falla, reintenta sola a
+los 30 s, 2 min y 10 min. Al encontrar una, la mascota lo dice aunque ya
+haya hablado en esa visita; con la mascota apagada llega una notificación
+al teléfono. También se puede buscar a mano en Perfil > Versión de
 la app. En iOS no hay actualizador.
 
 - Lee `https://github.com/devkais/man_power_app/releases/latest/download/version.json`
@@ -286,15 +289,19 @@ la app. En iOS no hay actualizador.
 
 1. Sube la versión en `pubspec.yaml` (p. ej. `1.0.6+7`). El build siempre
    debe crecer.
-2. Prepara los archivos (compila firmado con la clave de KAIS, calcula
-   sha256 y escribe `version.json`). **No sube nada:**
+2. Prepara los archivos (compila el APK **arm64-v8a** firmado con la clave
+   de KAIS, calcula sha256 y escribe `version.json`). **No sube nada:**
 
    ```powershell
    .\tool\preparar_release.ps1 -Notas "Mascota asistente;Avisos de vacaciones"
    ```
 
-3. En GitHub, crea el release con la etiqueta `v1.0.6` y sube los 3 APK y
-   `version.json` de `build\release\v1.0.6\`. Publícalo como *Latest*.
+3. En GitHub, crea el release con la etiqueta `v1.0.6` y sube
+   `app-arm64-v8a-release.apk` y `version.json` de `build\release\v1.0.6\`.
+   Publícalo como *Latest*.
+
+Solo se publica arm64-v8a (casi todos los equipos actuales). Un teléfono de
+32 bits no recibe el aviso y sigue con su versión.
 
 `version.json`:
 
