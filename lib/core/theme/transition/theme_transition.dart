@@ -98,16 +98,18 @@ class _ThemeTransitionHostState extends State<ThemeTransitionHost>
   final _vistasNativas = <_ThemeTransitionForegroundState>{};
 
   /// Huecos de la captura durante la transición en curso.
-  List<Rect> _huecos = const [];
+  List<RRect> _huecos = const [];
 
-  List<Rect> _medirHuecos() {
+  List<RRect> _medirHuecos() {
     final hostBox = context.findRenderObject();
     if (hostBox is! RenderBox || !hostBox.attached) return const [];
     return [
       for (final vista in _vistasNativas)
         if (vista.context.findRenderObject() case final RenderBox box
             when box.attached && box.hasSize)
-          hostBox.globalToLocal(box.localToGlobal(Offset.zero)) & box.size,
+          (vista.widget.forma?.call(box.size) ??
+                  RRect.fromRectAndRadius(Offset.zero & box.size, Radius.zero))
+              .shift(hostBox.globalToLocal(box.localToGlobal(Offset.zero))),
     ];
   }
 
@@ -252,7 +254,7 @@ class _RevealPainter extends CustomPainter {
   final LiquidBlob blob;
   final Offset origin;
   final _Mode mode;
-  final List<Rect> huecos;
+  final List<RRect> huecos;
   final Animation<double> progress;
 
   @override
@@ -273,7 +275,7 @@ class _RevealPainter extends CustomPainter {
         ..fillType = PathFillType.evenOdd
         ..addRect(rect);
       for (final hueco in huecos) {
-        sinHuecos.addRect(hueco);
+        sinHuecos.addRRect(hueco);
       }
       canvas.clipPath(sinHuecos);
     }
@@ -314,9 +316,14 @@ class _RevealPainter extends CustomPainter {
 /// nuevo. La vista no se mueve ni se recrea (recrear la barra nativa de iOS
 /// la hacía saltar a la primera pestaña).
 class ThemeTransitionForeground extends StatefulWidget {
-  const ThemeTransitionForeground({super.key, required this.child});
+  const ThemeTransitionForeground({super.key, required this.child, this.forma});
 
   final Widget child;
+
+  /// Forma visible de la vista dentro de su caja (p. ej. la píldora flotante
+  /// de la barra de iOS 26). Solo ahí se abre el hueco; fuera de ella sigue la
+  /// captura y no se nota un corte recto. Por defecto, toda la caja.
+  final RRect Function(Size size)? forma;
 
   @override
   State<ThemeTransitionForeground> createState() =>

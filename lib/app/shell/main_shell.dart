@@ -290,6 +290,8 @@ class _MainShellState extends ConsumerState<MainShell>
     return SizedBox(
       height: 49 + MediaQuery.paddingOf(context).bottom,
       child: ThemeTransitionForeground(
+        forma: (size) =>
+            _pildoraLiquidGlass(size, MediaQuery.paddingOf(context).bottom),
         // Una sola instancia: el plugin (1.x, Material clásico) actualiza
         // claro/oscuro en vivo. Recrearla la devolvía a la primera pestaña.
         child: NativeGlassNavBar(
@@ -330,6 +332,21 @@ class _MainShellState extends ConsumerState<MainShell>
         ),
       ),
     );
+  }
+
+  /// Píldora flotante de la barra Liquid Glass (iOS 26) dentro de su caja de
+  /// 49 pt + zona segura. Medida en iPhone: ~20 pt a los lados y ~19 pt sobre
+  /// el borde inferior cuando hay indicador de inicio.
+  static RRect _pildoraLiquidGlass(Size size, double zonaSegura) {
+    const lados = 20.0;
+    final abajo = zonaSegura > 0 ? 19.0 : 8.0;
+    final rect = Rect.fromLTRB(
+      lados,
+      0,
+      size.width - lados,
+      size.height - abajo,
+    );
+    return RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2));
   }
 
   /// Espacio extra al final del contenido cuando la mascota está visible.
