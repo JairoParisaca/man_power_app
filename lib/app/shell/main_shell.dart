@@ -172,9 +172,9 @@ class _MainShellState extends ConsumerState<MainShell> {
     final actual = navigationShell.currentIndex;
     final oscuro = Theme.of(context).brightness == Brightness.dark;
     // Alto fijo (49 pt de la barra + zona segura): al recrearla no salta.
-    return ThemeTransitionExclude(
-      child: SizedBox(
-        height: 49 + MediaQuery.paddingOf(context).bottom,
+    return SizedBox(
+      height: 49 + MediaQuery.paddingOf(context).bottom,
+      child: ThemeTransitionForeground(
         child: NativeGlassNavBar(
           // Se recrea al cambiar claro/oscuro: la barra nativa toma el
           // aspecto correcto al crearse (actualizarla en vivo la dejaba
