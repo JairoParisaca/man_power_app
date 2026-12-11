@@ -286,16 +286,13 @@ class _MainShellState extends ConsumerState<MainShell>
     // Posición del "+" dentro de la barra nativa (al medio).
     final mitad = (appDestinations.length / 2).ceil();
     final actual = navigationShell.currentIndex;
-    final oscuro = Theme.of(context).brightness == Brightness.dark;
     // Alto fijo (49 pt de la barra + zona segura): al recrearla no salta.
     return SizedBox(
       height: 49 + MediaQuery.paddingOf(context).bottom,
       child: ThemeTransitionForeground(
+        // Una sola instancia: el plugin (1.x, Material clásico) actualiza
+        // claro/oscuro en vivo. Recrearla la devolvía a la primera pestaña.
         child: NativeGlassNavBar(
-          // Se recrea al cambiar claro/oscuro: la barra nativa toma el
-          // aspecto correcto al crearse (actualizarla en vivo la dejaba
-          // clara en modo oscuro).
-          key: ValueKey(oscuro),
           tabs: [
             for (final (i, d) in appDestinations.indexed) ...[
               if (i == mitad)
@@ -313,6 +310,12 @@ class _MainShellState extends ConsumerState<MainShell>
           currentIndex: actual < mitad ? actual : actual + 1,
           tintColor: context.colors.primary,
           onTap: (i) {
+            // Durante el cambio de tema los toques están bloqueados: un
+            // cambio de pestaña ahí lo emite UIKit solo, no el usuario.
+            if (ThemeTransition.isRunning(context)) {
+              setState(() {});
+              return;
+            }
             if (i == mitad) {
               showSolicitarVacacionesSheet(context);
               // El "+" no es una pestaña: se reconstruye para que la barra

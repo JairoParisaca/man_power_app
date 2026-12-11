@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -91,18 +92,23 @@ class _ThemeTransitionHostState extends State<ThemeTransitionHost>
   ui.Image? _snapshot;
   Size? _snapshotSize;
 
-  /// Vistas nativas que se pintan ENCIMA de la captura mientras dura la
-  /// transición (la captura no puede incluirlas): así se ven vivas y
-  /// transparentes, con la mancha avanzando por detrás.
-  final _encima = <Object, (Rect, Widget)>{};
+  /// Vistas nativas marcadas con [ThemeTransitionForeground]. La captura no
+  /// puede incluirlas, así que la captura deja un hueco donde están: se ven
+  /// vivas (ya con el tema nuevo) sin sacarlas de su lugar ni recrearlas.
+  final _vistasNativas = <_ThemeTransitionForegroundState>{};
 
-  void _ponerEncima(Object id, Rect rect, Widget child) {
-    if (!mounted || !_running) return;
-    setState(() => _encima[id] = (rect, child));
-  }
+  /// Huecos de la captura durante la transición en curso.
+  List<Rect> _huecos = const [];
 
-  void _quitarEncima(Object id) {
-    if (_encima.remove(id) != null && mounted) setState(() {});
+  List<Rect> _medirHuecos() {
+    final hostBox = context.findRenderObject();
+    if (hostBox is! RenderBox || !hostBox.attached) return const [];
+    return [
+      for (final vista in _vistasNativas)
+        if (vista.context.findRenderObject() case final RenderBox box
+            when box.attached && box.hasSize)
+          hostBox.globalToLocal(box.localToGlobal(Offset.zero)) & box.size,
+    ];
   }
 
   LiquidBlob? _blob;
@@ -151,6 +157,7 @@ class _ThemeTransitionHostState extends State<ThemeTransitionHost>
       _origin = origin;
       _mode = reduceMotion ? _Mode.fade : _Mode.liquid;
       _blob = widget.blobBuilder?.call() ?? LiquidBlob();
+      _huecos = _medirHuecos();
     });
     apply();
 
@@ -169,7 +176,7 @@ class _ThemeTransitionHostState extends State<ThemeTransitionHost>
     setState(() {
       _snapshot = null;
       _blob = null;
-      _encima.clear();
+      _huecos = const [];
     });
     // Liberar después del frame que ya no la pinta.
     WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
@@ -205,15 +212,13 @@ class _ThemeTransitionHostState extends State<ThemeTransitionHost>
                           blob: _blob!,
                           origin: _origin,
                           mode: _mode,
+                          huecos: _huecos,
                           progress: _controller,
                         ),
                       ),
                     ),
                   ),
                 ),
-              if (_snapshot != null)
-                for (final (rect, child) in _encima.values)
-                  Positioned.fromRect(rect: rect, child: child),
             ],
           );
         },
@@ -239,6 +244,7 @@ class _RevealPainter extends CustomPainter {
     required this.blob,
     required this.origin,
     required this.mode,
+    required this.huecos,
     required this.progress,
   }) : super(repaint: progress);
 
@@ -246,6 +252,7 @@ class _RevealPainter extends CustomPainter {
   final LiquidBlob blob;
   final Offset origin;
   final _Mode mode;
+  final List<Rect> huecos;
   final Animation<double> progress;
 
   @override
@@ -259,10 +266,24 @@ class _RevealPainter extends CustomPainter {
     );
     final paint = Paint()..filterQuality = FilterQuality.medium;
 
+    // Donde hay vistas nativas no se pinta la captura: se ven ellas.
+    canvas.save();
+    if (huecos.isNotEmpty) {
+      final sinHuecos = Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(rect);
+      for (final hueco in huecos) {
+        sinHuecos.addRect(hueco);
+      }
+      canvas.clipPath(sinHuecos);
+    }
+
     if (mode == _Mode.fade) {
       final opacity = Curves.easeOut.transform(1 - progress.value);
       paint.color = Color.fromRGBO(0, 0, 0, opacity);
-      canvas.drawImageRect(image, src, rect, paint);
+      canvas
+        ..drawImageRect(image, src, rect, paint)
+        ..restore();
       return;
     }
 
@@ -274,6 +295,7 @@ class _RevealPainter extends CustomPainter {
       ..save()
       ..clipPath(hole)
       ..drawImageRect(image, src, rect, paint)
+      ..restore()
       ..restore();
   }
 
@@ -282,15 +304,15 @@ class _RevealPainter extends CustomPainter {
       old.image != image ||
       old.blob != blob ||
       old.origin != origin ||
-      old.mode != mode;
+      old.mode != mode ||
+      !listEquals(old.huecos, huecos);
 }
 
 /// Marca a [child] como vista nativa (p. ej. la barra Liquid Glass de iOS).
-/// La captura de la transición no puede incluirla, así que mientras dura se
-/// pinta ENCIMA de la captura, en el mismo lugar y con el tema nuevo: se ve
-/// viva y transparente, con la animación pasando por detrás.
-///
-/// Debe tener un tamaño fijo dado por su padre (p. ej. un `SizedBox`).
+/// La captura de la transición no puede incluirla, así que mientras dura la
+/// captura deja un hueco en su lugar y se ve la vista real, ya con el tema
+/// nuevo. La vista no se mueve ni se recrea (recrear la barra nativa de iOS
+/// la hacía saltar a la primera pestaña).
 class ThemeTransitionForeground extends StatefulWidget {
   const ThemeTransitionForeground({super.key, required this.child});
 
@@ -302,60 +324,24 @@ class ThemeTransitionForeground extends StatefulWidget {
 }
 
 class _ThemeTransitionForegroundState extends State<ThemeTransitionForeground> {
-  final _key = GlobalKey(debugLabel: 'theme-transition-foreground');
   _ThemeTransitionHostState? _host;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _host = context.findAncestorStateOfType<_ThemeTransitionHostState>();
+    final host = context.findAncestorStateOfType<_ThemeTransitionHostState>();
+    if (host != _host) {
+      _host?._vistasNativas.remove(this);
+      _host = host?.._vistasNativas.add(this);
+    }
   }
 
   @override
   void dispose() {
-    final host = _host;
-    if (host != null) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => host._quitarEncima(this),
-      );
-    }
+    _host?._vistasNativas.remove(this);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final host = _host;
-    if (host == null || !ThemeTransition.isRunning(context)) {
-      if (host != null && host._encima.containsKey(this)) {
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => host._quitarEncima(this),
-        );
-      }
-      return KeyedSubtree(key: _key, child: widget.child);
-    }
-
-    // Copia con el tema, medidas y dirección actuales para pintarla en el
-    // host (fuera de MaterialApp).
-    final copia = InheritedTheme.captureAll(
-      context,
-      MediaQuery(
-        data: MediaQuery.of(context),
-        child: Directionality(
-          textDirection: Directionality.of(context),
-          child: widget.child,
-        ),
-      ),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final box = _key.currentContext?.findRenderObject();
-      final hostBox = host.context.findRenderObject();
-      if (box is! RenderBox || hostBox is! RenderBox) return;
-      if (!box.attached || !box.hasSize || !hostBox.attached) return;
-      final rect =
-          hostBox.globalToLocal(box.localToGlobal(Offset.zero)) & box.size;
-      host._ponerEncima(this, rect, copia);
-    });
-    // En su lugar queda un espacio del mismo tamaño.
-    return KeyedSubtree(key: _key, child: const SizedBox.expand());
-  }
+  Widget build(BuildContext context) => widget.child;
 }

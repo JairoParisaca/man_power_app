@@ -3,10 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:man_power_app/core/theme/transition/theme_transition.dart';
 
 void main() {
-  testWidgets('durante la transición la vista marcada se pinta encima de la '
-      'captura con el tema nuevo, y al terminar vuelve a su lugar', (
-    tester,
-  ) async {
+  testWidgets('durante la transición la vista marcada no se mueve ni se '
+      'recrea: sigue en su lugar, ya con el tema nuevo', (tester) async {
     var modo = ThemeMode.light;
     late StateSetter cambiar;
     await tester.pumpWidget(
@@ -49,24 +47,23 @@ void main() {
     );
     expect(find.text('light'), findsOneWidget);
 
+    final barra = find.byKey(const Key('barra'));
+    final estadoAntes = tester.element(barra);
+
     await tester.tap(find.text('Cambiar'));
     await tester.pump();
     await tester.pump();
-    // Encima de la captura (fuera de MaterialApp) y ya con el tema nuevo.
-    final barra = find.byKey(const Key('barra'));
-    expect(barra, findsOneWidget);
+    // Misma instancia, dentro de MaterialApp y ya con el tema nuevo.
     expect(find.text('dark'), findsOneWidget);
-    expect(
-      find.ancestor(of: barra, matching: find.byType(MaterialApp)),
-      findsNothing,
-    );
-    expect(tester.getRect(barra).bottom, greaterThan(540));
-
-    await tester.pumpAndSettle();
     expect(
       find.ancestor(of: barra, matching: find.byType(MaterialApp)),
       findsOneWidget,
     );
+    expect(tester.element(barra), same(estadoAntes));
+    expect(tester.getRect(barra).bottom, greaterThan(540));
+
+    await tester.pumpAndSettle();
+    expect(tester.element(barra), same(estadoAntes));
     expect(find.text('dark'), findsOneWidget);
   });
 }

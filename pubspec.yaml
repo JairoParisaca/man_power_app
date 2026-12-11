@@ -1,6 +1,6 @@
 name: man_power_app
 description: "KAIS Bienestar Laboral - app de autoservicio para empleados."
-publish_to: 'jairo.fpl'
+publish_to: 'none'
 version: 1.0.7+8
 
 environment:
@@ -18,7 +18,10 @@ dependencies:
   go_router: ^18.2.0
   http: ^1.6.0
   intl: ^0.20.3
-  native_glass_navbar: ^2.0.0
+  # Copia local de 1.2.0 (MIT): barra sin el desenfoque extra, más
+  # transparente. Ver packages/native_glass_navbar/README_KAIS.md.
+  native_glass_navbar:
+    path: packages/native_glass_navbar
   shared_preferences: ^2.5.6
   timezone: ^0.11.2
 
