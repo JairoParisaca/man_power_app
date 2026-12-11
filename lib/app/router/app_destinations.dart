@@ -13,6 +13,8 @@ class AppDestination {
     required this.label,
     required this.icon,
     required this.selectedIcon,
+    required this.simbolo,
+    required this.simboloSeleccionado,
     required this.builder,
   });
 
@@ -20,6 +22,10 @@ class AppDestination {
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+
+  /// SF Symbol de la barra nativa de iOS (normal y seleccionado).
+  final String simbolo;
+  final String simboloSeleccionado;
   final WidgetBuilder builder;
 }
 
@@ -31,6 +37,8 @@ final List<AppDestination> appDestinations = [
     label: 'Inicio',
     icon: Icons.home_outlined,
     selectedIcon: Icons.home_rounded,
+    simbolo: 'house',
+    simboloSeleccionado: 'house.fill',
     builder: (_) => const InicioPage(),
   ),
   AppDestination(
@@ -38,6 +46,8 @@ final List<AppDestination> appDestinations = [
     label: 'Vacaciones',
     icon: Icons.beach_access_outlined,
     selectedIcon: Icons.beach_access_rounded,
+    simbolo: 'beach.umbrella',
+    simboloSeleccionado: 'beach.umbrella.fill',
     builder: (_) => const VacacionesPage(),
   ),
   AppDestination(
@@ -45,6 +55,8 @@ final List<AppDestination> appDestinations = [
     label: 'Asistencias',
     icon: Icons.fact_check_outlined,
     selectedIcon: Icons.fact_check_rounded,
+    simbolo: 'list.clipboard',
+    simboloSeleccionado: 'list.clipboard.fill',
     builder: (_) => const AsistenciasPage(),
   ),
   AppDestination(
@@ -52,6 +64,8 @@ final List<AppDestination> appDestinations = [
     label: 'Perfil',
     icon: Icons.person_outline_rounded,
     selectedIcon: Icons.person_rounded,
+    simbolo: 'person',
+    simboloSeleccionado: 'person.fill',
     builder: (_) => const PerfilPage(),
   ),
 ];

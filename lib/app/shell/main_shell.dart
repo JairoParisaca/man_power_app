@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 
 import '../../core/extensions/context_extensions.dart';
 import '../../core/theme/tokens/app_spacing.dart';
@@ -97,21 +99,9 @@ class _MainShellState extends ConsumerState<MainShell> {
           );
         },
       ),
-      bottomNavigationBar: GlassSurface(
+      bottomNavigationBar: KeyedSubtree(
         key: _barraKey,
-        border: Border(
-          top: BorderSide(color: context.colors.outlineVariant, width: 0.5),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.xs,
-              vertical: AppSpacing.sm,
-            ),
-            child: Row(children: items),
-          ),
-        ),
+        child: _barraInferior(context, items),
       ),
     );
 
@@ -140,6 +130,61 @@ class _MainShellState extends ConsumerState<MainShell> {
           ],
         );
       },
+    );
+  }
+
+  /// Barra inferior. En iOS 26+ es la barra nativa de Apple (Liquid Glass,
+  /// burbuja flotante como WhatsApp) con el "+" dentro, al medio. En Android
+  /// y en iOS anteriores se usa la barra propia translúcida.
+  Widget _barraInferior(BuildContext context, List<Widget> items) {
+    final propia = GlassSurface(
+      border: Border(
+        top: BorderSide(color: context.colors.outlineVariant, width: 0.5),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.xs,
+            vertical: AppSpacing.sm,
+          ),
+          child: Row(children: items),
+        ),
+      ),
+    );
+    if (defaultTargetPlatform != TargetPlatform.iOS) return propia;
+
+    // Posición del "+" dentro de la barra nativa (al medio).
+    final mitad = (appDestinations.length / 2).ceil();
+    final actual = navigationShell.currentIndex;
+    return NativeGlassNavBar(
+      tabs: [
+        for (final (i, d) in appDestinations.indexed) ...[
+          if (i == mitad)
+            const NativeGlassNavBarItem(
+              label: 'Solicitar',
+              symbol: 'plus.circle.fill',
+            ),
+          NativeGlassNavBarItem(
+            label: d.label,
+            symbol: d.simbolo,
+            selectedSymbol: d.simboloSeleccionado,
+          ),
+        ],
+      ],
+      currentIndex: actual < mitad ? actual : actual + 1,
+      tintColor: context.colors.primary,
+      onTap: (i) {
+        if (i == mitad) {
+          showSolicitarVacacionesSheet(context);
+          // El "+" no es una pestaña: se reconstruye para que la barra
+          // nativa vuelva a marcar la pestaña actual.
+          setState(() {});
+          return;
+        }
+        _irA(i < mitad ? i : i - 1);
+      },
+      fallback: propia,
     );
   }
 
