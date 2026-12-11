@@ -15,5 +15,35 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    registerAppearanceChannel(engineBridge.pluginRegistry)
+  }
+
+  /// Modo elegido en la app → ventanas de ESTA app (overrideUserInterfaceStyle,
+  /// ver "Choosing a specific interface style for your iOS app" de Apple).
+  /// Las vistas nativas (barra Liquid Glass de iOS 26) siguen el estilo de la
+  /// ventana, no el tema de Flutter. No toca el ajuste del sistema ni otras
+  /// apps. "system" quita el forzado y la app vuelve a seguir al iPhone.
+  private func registerAppearanceChannel(_ registry: FlutterPluginRegistry) {
+    guard let registrar = registry.registrar(forPlugin: "KaisAppearance") else { return }
+    let channel = FlutterMethodChannel(
+      name: "kais/appearance",
+      binaryMessenger: registrar.messenger()
+    )
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "setStyle", let mode = call.arguments as? String else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let style: UIUserInterfaceStyle
+      switch mode {
+      case "dark": style = .dark
+      case "light": style = .light
+      default: style = .unspecified
+      }
+      for scene in UIApplication.shared.connectedScenes {
+        (scene as? UIWindowScene)?.windows.forEach { $0.overrideUserInterfaceStyle = style }
+      }
+      result(nil)
+    }
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/config/app_info.dart';
+import '../core/platform/native_appearance.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/theme_mode_controller.dart';
 import '../core/theme/transition/theme_transition.dart';
@@ -37,12 +38,15 @@ class KaisApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final modo = ref.watch(themeModeProvider);
+    // Las vistas nativas de iOS (barra Liquid Glass) siguen el modo de la app.
+    NativeAppearance.sync(modo);
     return MaterialApp.router(
       title: AppInfo.name,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
-      themeMode: ref.watch(themeModeProvider),
+      themeMode: modo,
       // Durante la transición líquida el cambio debe ser instantáneo debajo de
       // la mancha; el resto del tiempo se interpola suavemente.
       themeAnimationDuration: ThemeTransition.isRunning(context)
