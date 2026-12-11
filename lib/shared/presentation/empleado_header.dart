@@ -5,6 +5,7 @@ import '../../core/extensions/context_extensions.dart';
 import '../../core/theme/tokens/app_spacing.dart';
 import '../../core/widgets/widgets.dart';
 import '../../features/auth/presentation/auth_controller.dart';
+import '../../features/avisos/presentation/campana_avisos.dart';
 import '../../features/vacaciones/presentation/vacaciones_providers.dart';
 
 /// "Contabilidad · #1042": departamento (si otra pantalla ya cargó el
@@ -56,6 +57,8 @@ class EmpleadoHeader extends ConsumerWidget {
             ],
           ),
         ),
+        // Con la mascota apagada, los avisos se abren desde aquí.
+        const CampanaAvisos(),
         const SizedBox(width: AppSpacing.md),
         const ThemeToggle(),
       ],

@@ -199,6 +199,18 @@ La app avisa por dos canales que comparten la misma idea de "evento":
   - Cada toque cambia el gesto (guiño, sorprendida, feliz, tímida,
     pensativa) con un rebote, una vibración corta y una frase.
   - Una pulsación larga le da cariño.
+- **Vuelo a Perfil:** al entrar a Perfil, la mascota viaja en arco desde su
+  lugar flotante hasta su lugar en Perfil, y al salir regresa
+  (`shared/presentation/mascota/vuelo_mascota.dart`). Sin animaciones del
+  sistema, cambia de lugar sin viajar.
+- **Mascota apagada** («Mostrar mascota» en Perfil): no flota y aparece una
+  campana con el contador junto al interruptor de tema.
+- **Avisos actuales:**
+  - Solicitud aprobada / no aprobada (con la app abierta habla la mascota;
+    si no, notificación privada si «Estado de vacaciones» está encendido).
+  - «¡Mañana empiezan tus vacaciones!» (o «el lunes» si hoy es viernes a
+    domingo y empiezan el lunes).
+  - «¡Hay una versión nueva de KAIS!» (ver Actualizaciones).
 - **Prototipo con avisos simulados:**
 
   ```powershell
@@ -218,8 +230,9 @@ La app avisa por dos canales que comparten la misma idea de "evento":
   `switch` de `app/avisos/ejecutar_accion_aviso.dart` es exhaustivo.
 - Las fuentes hablan en **tonos** (éxito, atención, información, problema).
   Solo la mascota los traduce a expresiones.
-- Por cada aviso se guarda **hablado**, **leído** y **descartado**. Se
-  reinicia al cambiar de sesión.
+- Por cada aviso se guarda **hablado**, **leído** y **descartado**, por
+  cuenta, en el teléfono (`features/avisos/data/avisos_store.dart`,
+  `schema 1`). Lo que no se toca en 90 días se borra.
 
 **Reglas de dependencias** (módulos nuevos):
 
@@ -246,12 +259,60 @@ shared/              contrato Aviso y MascotaAvatar — no importa features/
 4. Pruébalo con un fake de la fuente: no hace falta tocar la mascota ni la
    bandeja.
 
-**Próximas fases:**
+## Actualizaciones (Android)
 
-| Fase | Qué incluye |
-|---|---|
-| 1 | Guardar los estados por cuenta. Mover el detector de vacaciones a su módulo. Avisos de aprobada y no aprobada. Fila **Avisos** e interruptor **Mostrar mascota** en Perfil. |
-| 2 | Actualizaciones desde GitHub Releases (`version.json` con un APK por ABI, sha256 e instalador de Android). |
+La app busca versiones nuevas en los **releases públicos de GitHub**
+(`devkais/man_power_app`) al abrirse y al volver del segundo plano (como
+mucho cada 6 horas). También se puede buscar a mano en Perfil > Versión de
+la app. En iOS no hay actualizador.
+
+- Lee `https://github.com/devkais/man_power_app/releases/latest/download/version.json`
+  (descarga directa: no usa la API de GitHub ni tiene límite de consultas).
+- Elige el APK de este teléfono (`Build.SUPPORTED_ABIS`) y compara el
+  **build** con el instalado (`versionCode % 1000`, porque con un APK por
+  ABI el versionCode es `1000 × ABI + build`).
+- Descarga en la caché de la app, verifica el **sha256** y abre el
+  instalador de Android (el usuario confirma). Solo acepta URLs `https://`
+  de `github.com`.
+- La primera vez Android pide «Instalar apps desconocidas» para KAIS.
+- Si algo falla, «Descargar desde el navegador» abre la página del release.
+- Código: `features/actualizacion/` y el canal `kais/actualizacion` en
+  `MainActivity.kt` (FileProvider en `res/xml/actualizaciones_paths.xml`).
+
+> La 1.0.5 no trae el actualizador: la primera versión que lo trae (1.0.6)
+> se instala a mano una vez.
+
+### Publicar una versión
+
+1. Sube la versión en `pubspec.yaml` (p. ej. `1.0.6+7`). El build siempre
+   debe crecer.
+2. Prepara los archivos (compila firmado con la clave de KAIS, calcula
+   sha256 y escribe `version.json`). **No sube nada:**
+
+   ```powershell
+   .\tool\preparar_release.ps1 -Notas "Mascota asistente;Avisos de vacaciones"
+   ```
+
+3. En GitHub, crea el release con la etiqueta `v1.0.6` y sube los 3 APK y
+   `version.json` de `build\release\v1.0.6\`. Publícalo como *Latest*.
+
+`version.json`:
+
+```json
+{
+  "schema": 1,
+  "versionName": "1.0.6",
+  "build": 7,
+  "notas": ["Mascota asistente", "Avisos de vacaciones"],
+  "apks": {
+    "arm64-v8a": {
+      "url": "https://github.com/devkais/man_power_app/releases/download/v1.0.6/app-arm64-v8a-release.apk",
+      "sha256": "…",
+      "bytes": 20856309
+    }
+  }
+}
+```
 
 ## API y `.env`
 

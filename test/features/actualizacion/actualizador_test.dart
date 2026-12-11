@@ -1,0 +1,170 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:man_power_app/core/storage/preferences.dart';
+import 'package:man_power_app/features/actualizacion/data/plataforma_actualizacion.dart';
+import 'package:man_power_app/features/actualizacion/data/releases_repository.dart';
+import 'package:man_power_app/features/actualizacion/domain/version_publicada.dart';
+import 'package:man_power_app/features/actualizacion/presentation/actualizacion_providers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _apkUrl =
+    'https://github.com/devkais/man_power_app/releases/download/v1.0.6/'
+    'app-arm64-v8a-release.apk';
+final _apkBytes = utf8.encode('apk-de-prueba');
+// sha256 de 'apk-de-prueba' lo calcula la plataforma falsa (ver abajo).
+const _shaOk =
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+Map<String, dynamic> _versionJson({int build = 7, String sha = _shaOk}) => {
+  'schema': 1,
+  'versionName': '1.0.$build',
+  'build': build,
+  'notas': ['Mascota asistente'],
+  'apks': {
+    'arm64-v8a': {'url': _apkUrl, 'sha256': sha, 'bytes': _apkBytes.length},
+  },
+};
+
+class _Plataforma implements PlataformaActualizacion {
+  _Plataforma(this.dir);
+
+  final Directory dir;
+  int instalado = 2006;
+  bool permiso = true;
+  final instalados = <String>[];
+  final urls = <String>[];
+
+  @override
+  bool get disponible => true;
+  @override
+  Future<int> versionCode() async => instalado;
+  @override
+  Future<List<String>> abis() async => ['arm64-v8a', 'armeabi-v7a'];
+  @override
+  Future<String> carpeta() async => dir.path;
+  // "Hash" falso: el contenido correcto da _shaOk.
+  @override
+  Future<String> sha256(String path) async =>
+      utf8.decode(await File(path).readAsBytes()) == 'apk-de-prueba'
+      ? _shaOk
+      : 'b' * 64;
+  @override
+  Future<bool> puedeInstalar() async => permiso;
+  @override
+  Future<void> pedirPermiso() async {}
+  @override
+  Future<void> instalar(String path) async => instalados.add(path);
+  @override
+  Future<void> abrirUrl(String url) async => urls.add(url);
+}
+
+Future<(ProviderContainer, _Plataforma)> _crear({
+  required Map<String, dynamic> json,
+  List<int>? apk,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  final dir = await Directory.systemTemp.createTemp('kais-act');
+  addTearDown(() => dir.delete(recursive: true));
+  final plataforma = _Plataforma(dir);
+  final cliente = MockClient((r) async {
+    if (r.url.toString() == ReleasesRepository.versionJson) {
+      return http.Response(jsonEncode(json), 200);
+    }
+    if (r.url.toString() == _apkUrl) {
+      return http.Response.bytes(apk ?? _apkBytes, 200);
+    }
+    return http.Response('', 404);
+  });
+  final c = ProviderContainer(
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      plataformaActualizacionProvider.overrideWithValue(plataforma),
+      releasesRepositoryProvider.overrideWithValue(ReleasesRepository(cliente)),
+    ],
+  );
+  addTearDown(c.dispose);
+  return (c, plataforma);
+}
+
+void main() {
+  test(
+    'compara por build aunque cambie el ABI (versionCode 1000×ABI+build)',
+    () {
+      final v = VersionPublicada.fromJson(_versionJson());
+      expect(v.esMasNuevaQue(2006), isTrue);
+      expect(v.esMasNuevaQue(1006), isTrue);
+      expect(v.esMasNuevaQue(2007), isFalse);
+      expect(v.apkPara(['x86_64', 'arm64-v8a'])!.url, _apkUrl);
+      expect(v.apkPara(['x86']), isNull);
+    },
+  );
+
+  test('rechaza URLs fuera de GitHub o sin https', () {
+    final json = _versionJson();
+    (json['apks'] as Map)['arm64-v8a']['url'] = 'http://evil.test/a.apk';
+    expect(() => VersionPublicada.fromJson(json), throwsFormatException);
+  });
+
+  test(
+    'hay versión nueva: aviso, descarga, verificación e instalación',
+    () async {
+      final (c, plataforma) = await _crear(json: _versionJson());
+      await c.read(actualizacionProvider.notifier).revisar();
+      final aviso = c.read(avisosActualizacionProvider).single;
+      expect(aviso.titulo, 'Versión 1.0.7 disponible');
+
+      await c.read(actualizacionProvider.notifier).actualizar();
+      expect(c.read(actualizacionProvider).fase, FaseActualizacion.instalando);
+      expect(plataforma.instalados.single, endsWith('kais-7.apk'));
+    },
+  );
+
+  test('al día: sin aviso', () async {
+    final (c, plataforma) = await _crear(json: _versionJson());
+    plataforma.instalado = 2007;
+    await c.read(actualizacionProvider.notifier).revisar();
+    expect(c.read(avisosActualizacionProvider), isEmpty);
+  });
+
+  test('archivo que no coincide con el sha256: no se instala', () async {
+    final (c, plataforma) = await _crear(
+      json: _versionJson(),
+      apk: utf8.encode('alterado'),
+    );
+    await c.read(actualizacionProvider.notifier).revisar();
+    await c.read(actualizacionProvider.notifier).actualizar();
+    final estado = c.read(actualizacionProvider);
+    expect(estado.fase, FaseActualizacion.error);
+    expect(estado.error, contains('no es válido'));
+    expect(plataforma.instalados, isEmpty);
+    expect(File('${plataforma.dir.path}/kais-7.apk').existsSync(), isFalse);
+  });
+
+  test('sin permiso de instalar: lo pide y luego instala', () async {
+    final (c, plataforma) = await _crear(json: _versionJson());
+    plataforma.permiso = false;
+    final ctrl = c.read(actualizacionProvider.notifier);
+    await ctrl.revisar();
+    await ctrl.actualizar();
+    expect(
+      c.read(actualizacionProvider).fase,
+      FaseActualizacion.necesitaPermiso,
+    );
+    plataforma.permiso = true;
+    await ctrl.actualizar();
+    // Ya descargado y válido: no se vuelve a bajar.
+    expect(plataforma.instalados, hasLength(1));
+  });
+
+  test('respaldo: abre la página de descargas', () async {
+    final (c, plataforma) = await _crear(json: _versionJson());
+    await c.read(actualizacionProvider.notifier).abrirPagina();
+    expect(plataforma.urls.single, ReleasesRepository.pagina);
+  });
+}

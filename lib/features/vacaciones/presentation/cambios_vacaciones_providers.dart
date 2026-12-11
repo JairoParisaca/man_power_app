@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/network_providers.dart';
 import '../../../core/storage/preferences.dart';
+import '../../../core/utils/business_clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../shared/domain/avisos/aviso.dart';
 import '../../auth/presentation/auth_controller.dart';
@@ -147,10 +148,53 @@ Aviso avisoDeEvento(EventoSolicitud e) {
   );
 }
 
+/// Aviso previo al inicio de unas vacaciones aprobadas: "mañana" o, si
+/// empiezan el lunes y hoy es viernes a domingo, "el lunes". `null` si no
+/// corresponde. [hoy] es la fecha de negocio (America/La_Paz).
+Aviso? avisoInicioVacaciones(SolicitudVacaciones s, DateTime hoy) {
+  if (s.estado != EstadoSolicitud.aprobada) return null;
+  final inicio = DateTime(
+    s.fechaDesde.year,
+    s.fechaDesde.month,
+    s.fechaDesde.day,
+  );
+  final faltan = inicio
+      .difference(DateTime(hoy.year, hoy.month, hoy.day))
+      .inDays;
+  final finDeSemana = hoy.weekday >= DateTime.friday;
+  final cuando = switch (faltan) {
+    1 => 'Mañana',
+    2 || 3 when inicio.weekday == DateTime.monday && finDeSemana => 'El lunes',
+    _ => null,
+  };
+  if (cuando == null) return null;
+  return Aviso(
+    fuente: 'vacaciones',
+    evento: 'inicio-${s.id}-${EventoSolicitud.fechaClave(inicio)}',
+    nivel: NivelAviso.importante,
+    tono: TonoAviso.exito,
+    frase: '¡$cuando empiezan tus vacaciones!',
+    titulo: '$cuando empiezan tus vacaciones',
+    resumen:
+        '${Fmt.dateRange(s.fechaDesde, s.fechaHasta)} · '
+        '${Fmt.dias(s.cantidadDias)}',
+    creado: hoy,
+    // Desaparece cuando empiezan.
+    vence: inicio,
+    accion: AbrirSolicitud(s.id),
+  );
+}
+
 /// Fuente de avisos de Vacaciones para la bandeja y la mascota.
-final avisosVacacionesProvider = Provider.autoDispose<List<Aviso>>(
-  (ref) => [
+final avisosVacacionesProvider = Provider.autoDispose<List<Aviso>>((ref) {
+  final hoy = BusinessClock.today();
+  final solicitudes = switch (ref.watch(vacacionesProvider)) {
+    AsyncData(:final value) when value.visible => value.solicitudes,
+    _ => const <SolicitudVacaciones>[],
+  };
+  return [
     for (final e in ref.watch(cambiosVacacionesProvider))
       if (esAvisoDeVacaciones(e)) avisoDeEvento(e),
-  ],
-);
+    for (final s in solicitudes) ?avisoInicioVacaciones(s, hoy),
+  ];
+});

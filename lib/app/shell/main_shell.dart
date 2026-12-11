@@ -9,6 +9,7 @@ import '../../core/extensions/context_extensions.dart';
 import '../../core/theme/tokens/app_spacing.dart';
 import '../../core/theme/transition/theme_transition.dart';
 import '../../core/widgets/widgets.dart';
+import '../../features/actualizacion/presentation/actualizacion_providers.dart';
 import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/avisos/presentation/avisos_providers.dart';
 import '../../features/avisos/presentation/mascota_flotante.dart';
@@ -16,6 +17,7 @@ import '../../features/perfil/presentation/recordatorios_sync.dart';
 import '../avisos/anunciar_vacaciones.dart';
 import '../../features/vacaciones/presentation/solicitar_vacaciones_sheet.dart';
 import '../../shared/presentation/mascota/mascota_avatar.dart';
+import '../../shared/presentation/mascota/vuelo_mascota.dart';
 import '../../shared/presentation/refrescar.dart';
 import '../router/app_destinations.dart';
 import '../router/app_routes.dart';
@@ -35,7 +37,8 @@ class MainShell extends ConsumerStatefulWidget {
   ConsumerState<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends ConsumerState<MainShell> {
+class _MainShellState extends ConsumerState<MainShell>
+    with SingleTickerProviderStateMixin {
   late final AppLifecycleListener _ciclo;
 
   StatefulNavigationShell get navigationShell => widget.navigationShell;
@@ -46,21 +49,107 @@ class _MainShellState extends ConsumerState<MainShell> {
     // Al volver a la app se revisa el día de negocio y se recargan los
     // datos en uso (así se detectan cambios de estado de las solicitudes
     // para su aviso).
-    _ciclo = AppLifecycleListener(onResume: () => refrescarTodo(ref));
+    // También se busca una versión nueva (como mucho cada 6 horas).
+    _ciclo = AppLifecycleListener(
+      onResume: () {
+        refrescarTodo(ref);
+        ref.read(actualizacionProvider.notifier).revisar();
+      },
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(actualizacionProvider.notifier).revisar();
+    });
   }
 
   @override
   void dispose() {
     _ciclo.dispose();
+    _vuelo.dispose();
     super.dispose();
   }
 
   void _irA(int index) {
     HapticFeedback.selectionClick();
+    final desde = navigationShell.currentIndex;
+    if (index != desde) {
+      if (appDestinations[index].path == AppRoutes.perfil) {
+        _volarHaciaPerfil();
+      } else if (appDestinations[desde].path == AppRoutes.perfil) {
+        _volarDesdePerfil();
+      }
+    }
     navigationShell.goBranch(
       index,
       initialLocation: index == navigationShell.currentIndex,
     );
+  }
+
+  // ── Vuelo de la mascota entre su lugar flotante y Perfil ────────────────
+
+  late final _vuelo = AnimationController(
+    vsync: this,
+    duration: duracionVueloMascota,
+  );
+  final _stackKey = GlobalKey();
+  Rect? _vueloDesde;
+  Rect? _vueloHasta;
+
+  /// Lugar de la cara flotante (lo fija el último `build`).
+  Rect? _caraFlotante;
+
+  bool get _puedeVolar =>
+      ref.read(authControllerProvider).value != null &&
+      ref.read(mostrarMascotaProvider) &&
+      !MediaQuery.disableAnimationsOf(context) &&
+      MediaQuery.viewInsetsOf(context).bottom == 0 &&
+      _caraFlotante != null;
+
+  Rect? _rectAncla() {
+    final box = anclaMascotaPerfil.currentContext?.findRenderObject();
+    final stack = _stackKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || stack is! RenderBox) return null;
+    if (!box.attached || !box.hasSize) return null;
+    return stack.globalToLocal(box.localToGlobal(Offset.zero)) & box.size;
+  }
+
+  void _terminarVuelo() {
+    _vuelo.stop();
+    if (!mounted) return;
+    ref.read(vueloMascotaProvider.notifier).poner(VueloMascota.quieta);
+    setState(() => _vueloDesde = _vueloHasta = null);
+  }
+
+  void _volar(VueloMascota tipo, Rect desde, Rect hasta) {
+    setState(() {
+      _vueloDesde = desde;
+      _vueloHasta = hasta;
+    });
+    ref.read(vueloMascotaProvider.notifier).poner(tipo);
+    _vuelo.forward(from: 0).whenCompleteOrCancel(() {
+      if (_vuelo.isCompleted) _terminarVuelo();
+    });
+  }
+
+  /// De la burbuja flotante a la cara de Perfil. Perfil se dibuja después
+  /// del cambio de pestaña: el destino se mide en el siguiente cuadro.
+  void _volarHaciaPerfil() {
+    if (_vuelo.isAnimating) _terminarVuelo();
+    if (!_puedeVolar) return;
+    final desde = _caraFlotante!;
+    ref.read(vueloMascotaProvider.notifier).poner(VueloMascota.haciaPerfil);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final hasta = _rectAncla();
+      if (!mounted || hasta == null) return _terminarVuelo();
+      _volar(VueloMascota.haciaPerfil, desde, hasta);
+    });
+  }
+
+  /// De la cara de Perfil de vuelta a su lugar flotante.
+  void _volarDesdePerfil() {
+    if (_vuelo.isAnimating) _terminarVuelo();
+    final desde = _rectAncla();
+    if (!_puedeVolar || desde == null) return;
+    _volar(VueloMascota.desdePerfil, desde, _caraFlotante!);
   }
 
   @override
@@ -90,6 +179,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         appDestinations[navigationShell.currentIndex].path == AppRoutes.perfil;
     final conTeclado = MediaQuery.viewInsetsOf(context).bottom > 0;
     final mostrarMascota = ref.watch(mostrarMascotaProvider);
+    final vuelo = ref.watch(vueloMascotaProvider);
     final mascotaVisible =
         usuarioId != null && mostrarMascota && !enPerfil && !conTeclado;
 
@@ -126,18 +216,39 @@ class _MainShellState extends ConsumerState<MainShell> {
         final derecha =
             (AppSpacing.xs + ranura / 2 - (MascotaFlotante.tamano + 6) / 2)
                 .clamp(AppSpacing.sm, double.infinity);
+        const lado = MascotaFlotante.tamano + 6;
+        _caraFlotante = Rect.fromLTWH(
+          constraints.maxWidth - derecha - lado,
+          constraints.maxHeight - _altoBarra - AppSpacing.sm - lado,
+          lado,
+          lado,
+        );
+        final desde = _vueloDesde;
+        final hasta = _vueloHasta;
         return Stack(
+          key: _stackKey,
           children: [
             scaffold,
             Positioned(
               right: 0,
               bottom: _altoBarra + AppSpacing.sm,
-              child: MascotaFlotante(
-                semilla: semillaMascota(usuarioId),
-                visible: mascotaVisible,
-                derecha: derecha,
+              // Mientras viaja, solo se ve la mascota que vuela.
+              child: Opacity(
+                opacity: vuelo == VueloMascota.quieta ? 1 : 0,
+                child: MascotaFlotante(
+                  semilla: semillaMascota(usuarioId),
+                  visible: mascotaVisible,
+                  derecha: derecha,
+                ),
               ),
             ),
+            if (desde != null && hasta != null)
+              MascotaEnVuelo(
+                semilla: semillaMascota(usuarioId),
+                desde: desde,
+                hasta: hasta,
+                progreso: _vuelo,
+              ),
           ],
         );
       },

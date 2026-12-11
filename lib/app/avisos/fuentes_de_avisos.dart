@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 
+import '../../features/actualizacion/presentation/actualizacion_providers.dart';
 import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/avisos/presentation/avisos_providers.dart';
 import '../../features/vacaciones/presentation/cambios_vacaciones_providers.dart';
@@ -11,6 +12,7 @@ import 'ejecutar_accion_aviso.dart';
 /// agregar su provider aquí (una línea).
 List<FuenteAvisos> get fuentesDeAvisos => [
   avisosVacacionesProvider,
+  avisosActualizacionProvider,
   if (avisosDemoActivos) avisosDemoProvider,
 ];
 

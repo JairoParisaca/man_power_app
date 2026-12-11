@@ -170,7 +170,7 @@ class _MascotaFlotanteState extends ConsumerState<MascotaFlotante> {
                 Positioned(
                   top: -2,
                   right: -2,
-                  child: _Contador(valor: noLeidos),
+                  child: ContadorAvisos(valor: noLeidos),
                 ),
             ],
           ),
@@ -233,8 +233,9 @@ class _MascotaFlotanteState extends ConsumerState<MascotaFlotante> {
   }
 }
 
-class _Contador extends StatelessWidget {
-  const _Contador({required this.valor});
+/// Globo rojo con los avisos sin leer (mascota y campana).
+class ContadorAvisos extends StatelessWidget {
+  const ContadorAvisos({super.key, required this.valor});
 
   final int valor;
 

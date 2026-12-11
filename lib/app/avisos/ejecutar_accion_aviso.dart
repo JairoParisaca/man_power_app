@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../features/actualizacion/presentation/actualizar_sheet.dart';
 import '../../features/vacaciones/presentation/detalle_solicitud_sheet.dart';
 import '../../shared/domain/avisos/aviso.dart';
 
@@ -10,9 +11,6 @@ void ejecutarAccionAviso(BuildContext context, AccionAviso accion) {
     case AbrirSolicitud(:final solicitudId):
       showDetalleSolicitudSheet(context, solicitudId);
     case VerActualizacion():
-      // Prototipo: el actualizador llega en la Fase 2.
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Actualizar desde la app: próximamente')),
-      );
+      showActualizarSheet(context);
   }
 }

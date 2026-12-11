@@ -201,4 +201,34 @@ void main() {
     expect(prefs.getString('avisos-estados-v1-${usuarioId + 1}'), isNull);
     expect(prefs.getString('vacaciones-registro-v1-${usuarioId + 1}'), isNull);
   });
+
+  test('la víspera de unas vacaciones aprobadas avisa que empiezan', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final backend = FakeApiBackend(latency: Duration.zero);
+    final notis = _Notificaciones();
+    backend.resolverSolicitud(25, 'APROBADA');
+    // La #25 empieza en 20 días (lunes 28): el domingo 27 es la víspera.
+    BusinessClock.nowUtc = () => DateTime.utc(2026, 12, 27, 15);
+    final c = await _arrancar(prefs, backend, notis);
+    addTearDown(c.dispose);
+
+    final aviso = c
+        .read(avisosProvider)
+        .singleWhere((a) => a.evento.startsWith('inicio-25'));
+    expect(aviso.frase, '¡Mañana empiezan tus vacaciones!');
+    expect(aviso.vence, DateTime(2026, 12, 28));
+  });
+
+  test('si empiezan el lunes, el viernes ya avisa "el lunes"', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final backend = FakeApiBackend(latency: Duration.zero);
+    backend.resolverSolicitud(25, 'APROBADA');
+    BusinessClock.nowUtc = () => DateTime.utc(2026, 12, 25, 15);
+    final c = await _arrancar(prefs, backend, _Notificaciones());
+    addTearDown(c.dispose);
+    expect(
+      c.read(avisosProvider).map((a) => a.frase),
+      contains('¡El lunes empiezan tus vacaciones!'),
+    );
+  });
 }

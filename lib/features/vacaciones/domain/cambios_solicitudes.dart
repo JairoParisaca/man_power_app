@@ -69,6 +69,9 @@ class EventoSolicitud {
     'notificado': notificado,
   };
 
+  /// `2026-12-14`.
+  static String fechaClave(DateTime d) => _fecha(d);
+
   static String _fecha(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-'
       '${d.month.toString().padLeft(2, '0')}-'

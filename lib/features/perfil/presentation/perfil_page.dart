@@ -11,9 +11,12 @@ import '../../../core/widgets/widgets.dart';
 import '../../../shared/presentation/empleado_header.dart';
 import '../../../shared/presentation/mascota/mascota_avatar.dart';
 import '../../../shared/presentation/mascota/mascota_interactiva.dart';
+import '../../../shared/presentation/mascota/vuelo_mascota.dart';
 import '../../asistencias/domain/asistencia.dart';
 import '../../asistencias/presentation/asistencias_providers.dart';
 import '../../asistencias/presentation/widgets/tramos_del_dia.dart';
+import '../../actualizacion/presentation/actualizacion_providers.dart';
+import '../../actualizacion/presentation/actualizar_sheet.dart';
 import '../../auth/domain/usuario.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../avisos/presentation/avisos_providers.dart';
@@ -91,9 +94,18 @@ class _Encabezado extends ConsumerWidget {
         children: [
           // Tu mascota: la misma cara que te avisa en el resto de la app.
           // Viva: respira, saluda y reacciona al tocarla.
-          MascotaInteractiva(
-            semilla: semillaMascota(usuario.id),
-            nombre: usuario.nombre.trim().split(' ').first,
+          // Mientras llega volando desde abajo, aquí no se muestra.
+          Opacity(
+            opacity: ref.watch(vueloMascotaProvider) == VueloMascota.haciaPerfil
+                ? 0
+                : 1,
+            child: KeyedSubtree(
+              key: anclaMascotaPerfil,
+              child: MascotaInteractiva(
+                semilla: semillaMascota(usuario.id),
+                nombre: usuario.nombre.trim().split(' ').first,
+              ),
+            ),
           ),
           const SizedBox(height: AppSpacing.md),
           Text(
@@ -326,6 +338,10 @@ class _Cuenta extends ConsumerWidget {
     final colors = context.colors;
     final variant = colors.onSurfaceVariant;
     final info = ref.watch(appInfoProvider);
+    final nueva = ref.watch(actualizacionProvider.select((e) => e.disponible));
+    final puedeActualizar = ref
+        .watch(plataformaActualizacionProvider)
+        .disponible;
     final estadoColor = usuario.activo ? context.kais.onTime : colors.error;
     final estado =
         '${usuario.estado[0].toUpperCase()}${usuario.estado.substring(1)}';
@@ -350,7 +366,20 @@ class _Cuenta extends ConsumerWidget {
               icon: Icons.info_outline_rounded,
               iconColor: variant,
               title: 'Versión de la app',
+              subtitle: nueva == null
+                  ? (puedeActualizar
+                        ? 'Toca para buscar actualizaciones'
+                        : null)
+                  : 'Disponible la ${nueva.versionName}',
               trailing: Text(info.versionVisible, style: context.mono(variant)),
+              onTap: puedeActualizar
+                  ? () async {
+                      await ref
+                          .read(actualizacionProvider.notifier)
+                          .revisar(forzar: true);
+                      if (context.mounted) await showActualizarSheet(context);
+                    }
+                  : null,
             ),
             GroupedTile(
               icon: Icons.code_rounded,
