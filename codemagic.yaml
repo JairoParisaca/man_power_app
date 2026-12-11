@@ -1,0 +1,23 @@
+workflows:
+  ios-sin-firma:
+    name: iOS sin firma (para Sideloadly)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Dependencias
+        script: flutter pub get
+      - name: Compilar iOS sin firma
+        script: flutter build ios --release --no-codesign
+      - name: Empaquetar IPA
+        script: |
+          cd build/ios/iphoneos
+          rm -rf Payload app.ipa
+          mkdir Payload
+          cp -r Runner.app Payload/
+          zip -qr app.ipa Payload
+    artifacts:
+      - build/ios/iphoneos/app.ipa
