@@ -10,6 +10,7 @@ import 'package:man_power_app/core/utils/business_clock.dart';
 import 'package:man_power_app/features/asistencias/presentation/asistencias_providers.dart';
 import 'package:man_power_app/features/auth/presentation/auth_controller.dart';
 import 'package:man_power_app/features/perfil/presentation/perfil_providers.dart';
+import 'package:man_power_app/app/avisos/anunciar_vacaciones.dart';
 import 'package:man_power_app/features/perfil/presentation/recordatorios_sync.dart';
 import 'package:man_power_app/features/vacaciones/presentation/vacaciones_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -51,6 +52,7 @@ class _Notificaciones implements LocalNotifications {
     required int id,
     required String titulo,
     required String cuerpo,
+    bool privada = false,
   }) async => mostradas.add(titulo);
 
   @override
@@ -89,6 +91,7 @@ void main() {
         .signIn('mgarcia', 'secreto');
 
     container.listen(recordatoriosSyncProvider, (_, _) {});
+    container.listen(anunciarVacacionesProvider, (_, _) {});
     await container.read(tramosReferenciaProvider.future);
     await container.read(recordatoriosProvider.future);
     await container.read(vacacionesProvider.future);

@@ -30,11 +30,14 @@ abstract interface class LocalNotifications {
     required String cuerpo,
   });
 
-  /// Muestra una notificación ahora.
+  /// Muestra una notificación ahora. Con [privada], en la pantalla
+  /// bloqueada el sistema oculta el contenido (según los ajustes del
+  /// teléfono).
   Future<void> mostrar({
     required int id,
     required String titulo,
     required String cuerpo,
+    bool privada = false,
   });
 
   Future<void> cancelar(int id);
@@ -60,6 +63,19 @@ class PluginLocalNotifications implements LocalNotifications {
   );
   static const _detalles = NotificationDetails(
     android: _canal,
+    iOS: DarwinNotificationDetails(),
+  );
+  static const _detallesPrivados = NotificationDetails(
+    android: AndroidNotificationDetails(
+      'recordatorios',
+      'Recordatorios',
+      channelDescription: 'Entrada, almuerzo y estado de tus vacaciones.',
+      importance: Importance.high,
+      priority: Priority.high,
+      icon: 'ic_notification',
+      color: Color(0xFF003527),
+      visibility: NotificationVisibility.private,
+    ),
     iOS: DarwinNotificationDetails(),
   );
 
@@ -159,13 +175,14 @@ class PluginLocalNotifications implements LocalNotifications {
     required int id,
     required String titulo,
     required String cuerpo,
+    bool privada = false,
   }) async {
     await _iniciar();
     await _plugin.show(
       id: id,
       title: titulo,
       body: cuerpo,
-      notificationDetails: _detalles,
+      notificationDetails: privada ? _detallesPrivados : _detalles,
     );
   }
 
@@ -203,6 +220,7 @@ class SilentLocalNotifications implements LocalNotifications {
     required int id,
     required String titulo,
     required String cuerpo,
+    bool privada = false,
   }) async {}
 
   @override

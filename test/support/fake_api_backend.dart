@@ -45,6 +45,16 @@ class FakeApiBackend implements ApiTransport {
   final List<Map<String, dynamic>> _solicitudes = [];
   final List<Map<String, dynamic>> _movimientos = [];
   int _siguienteSolicitud = 26;
+
+  /// Simula que Recursos Humanos resuelve una solicitud (p. ej. APROBADA).
+  void resolverSolicitud(int id, String estado) {
+    final s = _solicitudes.firstWhere((s) => s['id'] == id);
+    s['estado'] = estado;
+    s['resueltoPor'] = 'Recursos Humanos';
+  }
+
+  /// Si es `true`, la consulta de solicitudes responde con error 500.
+  bool fallarSolicitudes = false;
   int _siguienteDetalle = 400;
 
   // ── Enrutado ─────────────────────────────────────────────────────────────
@@ -79,6 +89,8 @@ class FakeApiBackend implements ApiTransport {
         return _json(_marcaciones(r.query));
       case ('GET', '/vacaciones/mi-cuenta'):
         return _json(_cuenta());
+      case ('GET', '/vacaciones/mis-solicitudes') when fallarSolicitudes:
+        return _error(500, 'Error interno');
       case ('GET', '/vacaciones/mis-solicitudes'):
         return _json(_solicitudes.reversed.toList());
       case ('POST', '/vacaciones/solicitudes'):

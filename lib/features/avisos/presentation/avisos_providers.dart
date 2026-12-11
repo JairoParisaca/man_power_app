@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 
 import '../../../core/network/network_providers.dart';
+import '../../../core/storage/preferences.dart';
 import '../../../shared/domain/avisos/aviso.dart';
+import '../data/avisos_store.dart';
 
 /// Una fuente de avisos: cualquier provider que entregue `List<Aviso>`.
 typedef FuenteAvisos = ProviderListenable<List<Aviso>>;
@@ -45,20 +47,63 @@ class EstadoAviso {
       );
 }
 
-/// Estado de cada aviso por id. Se reinicia al cambiar de sesión, así una
-/// cuenta nunca hereda los avisos de otra.
-// Prototipo (Fase 0): en memoria. La Fase 1 lo guarda por cuenta.
+/// Cuenta dueña de los avisos (`null` sin sesión). La inyecta `app/avisos`:
+/// la bandeja no conoce el módulo de sesión.
+final cuentaAvisosProvider = Provider<int?>((ref) => null);
+
+final avisosStoreProvider = Provider<AvisosStore>(
+  (ref) => AvisosStore(ref.watch(sharedPreferencesProvider)),
+);
+
+/// Estado de cada aviso por id, guardado por cuenta en el teléfono. Al
+/// cambiar de cuenta o cerrar sesión se cambia de registro al instante: una
+/// cuenta nunca ve ni pisa los avisos de otra.
 class EstadosAvisosController extends Notifier<Map<String, EstadoAviso>> {
+  int? _cuenta;
+
   @override
   Map<String, EstadoAviso> build() {
     ref.watch(sesionIdProvider);
-    return const {};
+    final cuenta = _cuenta = ref.watch(cuentaAvisosProvider);
+    if (cuenta == null) return const {};
+    final registros = ref
+        .read(avisosStoreProvider)
+        .leer(cuenta, ahora: DateTime.now());
+    return {
+      for (final MapEntry(:key, :value) in registros.entries)
+        key: EstadoAviso(
+          hablado: value.hablado,
+          leido: value.leido,
+          descartado: value.descartado,
+        ),
+    };
   }
 
   EstadoAviso de(String id) => state[id] ?? const EstadoAviso();
 
-  void _poner(String id, EstadoAviso Function(EstadoAviso) cambio) =>
-      state = {...state, id: cambio(de(id))};
+  // Un solo escritor: cada cambio actualiza el estado y escribe el registro
+  // completo de la cuenta (la copia en memoria de SharedPreferences queda
+  // al día en el acto, así no hay escrituras que se pisen).
+  final _tocados = <String, DateTime>{};
+
+  void _poner(String id, EstadoAviso Function(EstadoAviso) cambio) {
+    state = {...state, id: cambio(de(id))};
+    final cuenta = _cuenta;
+    if (cuenta == null) return;
+    final ahora = DateTime.now();
+    _tocados[id] = ahora;
+    final store = ref.read(avisosStoreProvider);
+    final previos = store.leer(cuenta, ahora: ahora);
+    store.guardar(cuenta, {
+      for (final MapEntry(:key, :value) in state.entries)
+        key: RegistroAviso(
+          hablado: value.hablado,
+          leido: value.leido,
+          descartado: value.descartado,
+          tocado: _tocados[key] ?? previos[key]?.tocado ?? ahora,
+        ),
+    });
+  }
 
   void marcarHablado(String id) => _poner(id, (e) => e.copyWith(hablado: true));
 
@@ -138,4 +183,22 @@ class NubeController extends Notifier<Aviso?> {
 
 final nubeProvider = NotifierProvider<NubeController, Aviso?>(
   NubeController.new,
+);
+
+/// Preferencia "Mostrar mascota" (Perfil). Apagada, la mascota no flota y
+/// los avisos quedan en la bandeja (y en el teléfono si corresponde).
+class MostrarMascotaController extends Notifier<bool> {
+  static const clave = 'mascota-visible';
+
+  @override
+  bool build() => ref.watch(sharedPreferencesProvider).getBool(clave) ?? true;
+
+  Future<void> cambiar(bool valor) async {
+    state = valor;
+    await ref.read(sharedPreferencesProvider).setBool(clave, valor);
+  }
+}
+
+final mostrarMascotaProvider = NotifierProvider<MostrarMascotaController, bool>(
+  MostrarMascotaController.new,
 );

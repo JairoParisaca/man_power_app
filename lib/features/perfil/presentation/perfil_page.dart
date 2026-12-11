@@ -16,6 +16,8 @@ import '../../asistencias/presentation/asistencias_providers.dart';
 import '../../asistencias/presentation/widgets/tramos_del_dia.dart';
 import '../../auth/domain/usuario.dart';
 import '../../auth/presentation/auth_controller.dart';
+import '../../avisos/presentation/avisos_providers.dart';
+import '../../avisos/presentation/bandeja_sheet.dart';
 import '../../vacaciones/presentation/vacaciones_providers.dart';
 import '../domain/recordatorios.dart';
 import 'perfil_providers.dart';
@@ -42,6 +44,7 @@ class PerfilPage extends ConsumerWidget {
         children: [
           _Encabezado(usuario: usuario, hoy: hoy),
           const _Apariencia(),
+          const _Asistente(),
           _RecordatoriosSection(hoy: hoy),
           _Cuenta(usuario: usuario),
         ],
@@ -150,6 +153,47 @@ class _Apariencia extends StatelessWidget {
           icon: Icons.dark_mode_outlined,
           title: 'Modo oscuro',
           trailing: ThemeToggle(withIcons: false),
+        ),
+      ],
+    );
+  }
+}
+
+/// Bandeja de avisos y preferencia de la mascota flotante.
+class _Asistente extends ConsumerWidget {
+  const _Asistente();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final noLeidos = ref.watch(avisosNoLeidosProvider);
+    final mostrar = ref.watch(mostrarMascotaProvider);
+    final colors = context.colors;
+    return GroupedList(
+      header: 'Asistente',
+      children: [
+        GroupedTile(
+          icon: Icons.notifications_none_rounded,
+          title: 'Avisos',
+          subtitle: noLeidos == 0
+              ? 'Todo al día'
+              : noLeidos == 1
+              ? '1 sin leer'
+              : '$noLeidos sin leer',
+          trailing: Icon(
+            Icons.chevron_right_rounded,
+            color: colors.onSurfaceVariant,
+          ),
+          onTap: () => showBandejaAvisos(context),
+        ),
+        GroupedTile(
+          icon: Icons.emoji_emotions_outlined,
+          title: 'Mostrar mascota',
+          subtitle: mostrar ? null : 'Tus avisos quedan en «Avisos»',
+          trailing: AppToggle(
+            value: mostrar,
+            onChanged: (v) =>
+                ref.read(mostrarMascotaProvider.notifier).cambiar(v),
+          ),
         ),
       ],
     );

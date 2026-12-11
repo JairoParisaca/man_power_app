@@ -173,6 +173,12 @@ void main() {
 
     await tester.tap(find.text('Perfil').last);
     await tester.pumpAndSettle();
+    expect(find.text('Mostrar mascota'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('jairo.fpl'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('jairo.fpl'), findsOneWidget);
     expect(find.text('v1.0.5'), findsOneWidget);
     expect(find.textContaining('Rol '), findsOneWidget);

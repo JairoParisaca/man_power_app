@@ -1,17 +1,24 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 
+import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/avisos/presentation/avisos_providers.dart';
+import '../../features/vacaciones/presentation/cambios_vacaciones_providers.dart';
 import 'avisos_demo.dart';
 import 'ejecutar_accion_aviso.dart';
 
 /// Fuentes de avisos de la app. Agregar una función que avisa algo es
 /// agregar su provider aquí (una línea).
 List<FuenteAvisos> get fuentesDeAvisos => [
+  avisosVacacionesProvider,
   if (avisosDemoActivos) avisosDemoProvider,
 ];
 
 /// Conecta la bandeja con las funciones de la app (ver `appOverrides`).
 List<Override> avisosOverrides() => [
   fuentesDeAvisosProvider.overrideWithValue(fuentesDeAvisos),
+  cuentaAvisosProvider.overrideWith(
+    (ref) => ref.watch(authControllerProvider.select((s) => s.value?.id)),
+  ),
   ejecutarAccionAvisoProvider.overrideWithValue(ejecutarAccionAviso),
 ];

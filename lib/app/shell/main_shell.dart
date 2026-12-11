@@ -7,10 +7,13 @@ import 'package:native_glass_navbar/native_glass_navbar.dart';
 
 import '../../core/extensions/context_extensions.dart';
 import '../../core/theme/tokens/app_spacing.dart';
+import '../../core/theme/transition/theme_transition.dart';
 import '../../core/widgets/widgets.dart';
 import '../../features/auth/presentation/auth_controller.dart';
+import '../../features/avisos/presentation/avisos_providers.dart';
 import '../../features/avisos/presentation/mascota_flotante.dart';
 import '../../features/perfil/presentation/recordatorios_sync.dart';
+import '../avisos/anunciar_vacaciones.dart';
 import '../../features/vacaciones/presentation/solicitar_vacaciones_sheet.dart';
 import '../../shared/presentation/mascota/mascota_avatar.dart';
 import '../../shared/presentation/refrescar.dart';
@@ -18,6 +21,11 @@ import '../router/app_destinations.dart';
 import '../router/app_routes.dart';
 
 /// Contenedor de las pestañas principales con la barra inferior translúcida.
+/// Barra Liquid Glass disponible (iOS 26 o superior). Se consulta una vez.
+final liquidGlassProvider = FutureProvider<bool>(
+  (ref) => LiquidGlassHelper.isLiquidGlassSupported(),
+);
+
 class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key, required this.navigationShell});
 
@@ -58,6 +66,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     ref.watch(recordatoriosSyncProvider);
+    ref.watch(anunciarVacacionesProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) => _medirBarra());
     // La acción central (+) se inserta a la mitad de las pestañas.
     final mitad = (appDestinations.length / 2).ceil();
@@ -80,7 +89,9 @@ class _MainShellState extends ConsumerState<MainShell> {
     final enPerfil =
         appDestinations[navigationShell.currentIndex].path == AppRoutes.perfil;
     final conTeclado = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final mascotaVisible = usuarioId != null && !enPerfil && !conTeclado;
+    final mostrarMascota = ref.watch(mostrarMascotaProvider);
+    final mascotaVisible =
+        usuarioId != null && mostrarMascota && !enPerfil && !conTeclado;
 
     final scaffold = Scaffold(
       extendBody: true,
@@ -153,38 +164,52 @@ class _MainShellState extends ConsumerState<MainShell> {
       ),
     );
     if (defaultTargetPlatform != TargetPlatform.iOS) return propia;
+    // Solo iOS 26+ tiene Liquid Glass; se consulta una vez por arranque.
+    if (ref.watch(liquidGlassProvider).value != true) return propia;
 
     // Posición del "+" dentro de la barra nativa (al medio).
     final mitad = (appDestinations.length / 2).ceil();
     final actual = navigationShell.currentIndex;
-    return NativeGlassNavBar(
-      tabs: [
-        for (final (i, d) in appDestinations.indexed) ...[
-          if (i == mitad)
-            const NativeGlassNavBarItem(
-              label: 'Solicitar',
-              symbol: 'plus.circle.fill',
-            ),
-          NativeGlassNavBarItem(
-            label: d.label,
-            symbol: d.simbolo,
-            selectedSymbol: d.simboloSeleccionado,
-          ),
-        ],
-      ],
-      currentIndex: actual < mitad ? actual : actual + 1,
-      tintColor: context.colors.primary,
-      onTap: (i) {
-        if (i == mitad) {
-          showSolicitarVacacionesSheet(context);
-          // El "+" no es una pestaña: se reconstruye para que la barra
-          // nativa vuelva a marcar la pestaña actual.
-          setState(() {});
-          return;
-        }
-        _irA(i < mitad ? i : i - 1);
-      },
-      fallback: propia,
+    final oscuro = Theme.of(context).brightness == Brightness.dark;
+    // Alto fijo (49 pt de la barra + zona segura): al recrearla no salta.
+    return ThemeTransitionExclude(
+      child: SizedBox(
+        height: 49 + MediaQuery.paddingOf(context).bottom,
+        child: NativeGlassNavBar(
+          // Se recrea al cambiar claro/oscuro: la barra nativa toma el
+          // aspecto correcto al crearse (actualizarla en vivo la dejaba
+          // clara en modo oscuro).
+          key: ValueKey(oscuro),
+          tabs: [
+            for (final (i, d) in appDestinations.indexed) ...[
+              if (i == mitad)
+                const NativeGlassNavBarItem(
+                  label: 'Solicitar',
+                  symbol: 'plus.circle.fill',
+                ),
+              NativeGlassNavBarItem(
+                label: d.label,
+                symbol: d.simbolo,
+                selectedSymbol: d.simboloSeleccionado,
+              ),
+            ],
+          ],
+          currentIndex: actual < mitad ? actual : actual + 1,
+          tintColor: context.colors.primary,
+          onTap: (i) {
+            if (i == mitad) {
+              showSolicitarVacacionesSheet(context);
+              // El "+" no es una pestaña: se reconstruye para que la barra
+              // nativa vuelva a marcar la pestaña actual.
+              setState(() {});
+              return;
+            }
+            _irA(i < mitad ? i : i - 1);
+          },
+          // Sin respaldo: el soporte ya se comprobó arriba, y al recrearse
+          // no debe asomar la barra de Android ni un instante.
+        ),
+      ),
     );
   }
 
