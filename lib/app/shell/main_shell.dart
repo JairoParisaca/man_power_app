@@ -6,10 +6,14 @@ import 'package:go_router/go_router.dart';
 import '../../core/extensions/context_extensions.dart';
 import '../../core/theme/tokens/app_spacing.dart';
 import '../../core/widgets/widgets.dart';
+import '../../features/auth/presentation/auth_controller.dart';
+import '../../features/avisos/presentation/mascota_flotante.dart';
 import '../../features/perfil/presentation/recordatorios_sync.dart';
 import '../../features/vacaciones/presentation/solicitar_vacaciones_sheet.dart';
+import '../../shared/presentation/mascota/mascota_avatar.dart';
 import '../../shared/presentation/refrescar.dart';
 import '../router/app_destinations.dart';
+import '../router/app_routes.dart';
 
 /// Contenedor de las pestañas principales con la barra inferior translúcida.
 class MainShell extends ConsumerStatefulWidget {
@@ -52,6 +56,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     ref.watch(recordatoriosSyncProvider);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _medirBarra());
     // La acción central (+) se inserta a la mitad de las pestañas.
     final mitad = (appDestinations.length / 2).ceil();
     final items = <Widget>[
@@ -67,10 +72,33 @@ class _MainShellState extends ConsumerState<MainShell> {
       ],
     ];
 
-    return Scaffold(
+    final usuarioId = ref.watch(
+      authControllerProvider.select((s) => s.value?.id),
+    );
+    final enPerfil =
+        appDestinations[navigationShell.currentIndex].path == AppRoutes.perfil;
+    final conTeclado = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final mascotaVisible = usuarioId != null && !enPerfil && !conTeclado;
+
+    final scaffold = Scaffold(
       extendBody: true,
-      body: navigationShell,
+      // Con la mascota visible, el contenido reserva su espacio al final.
+      body: Builder(
+        builder: (context) {
+          if (!mascotaVisible) return navigationShell;
+          final media = MediaQuery.of(context);
+          return MediaQuery(
+            data: media.copyWith(
+              padding: media.padding.copyWith(
+                bottom: media.padding.bottom + _espacioMascota,
+              ),
+            ),
+            child: navigationShell,
+          );
+        },
+      ),
       bottomNavigationBar: GlassSurface(
+        key: _barraKey,
         border: Border(
           top: BorderSide(color: context.colors.outlineVariant, width: 0.5),
         ),
@@ -86,6 +114,46 @@ class _MainShellState extends ConsumerState<MainShell> {
         ),
       ),
     );
+
+    if (usuarioId == null) return scaffold;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Centrada sobre la pestaña Perfil (la última de la barra).
+        final ranura =
+            (constraints.maxWidth - AppSpacing.xs * 2) /
+            (appDestinations.length + 1);
+        final derecha =
+            (AppSpacing.xs + ranura / 2 - (MascotaFlotante.tamano + 6) / 2)
+                .clamp(AppSpacing.sm, double.infinity);
+        return Stack(
+          children: [
+            scaffold,
+            Positioned(
+              right: 0,
+              bottom: _altoBarra + AppSpacing.sm,
+              child: MascotaFlotante(
+                semilla: semillaMascota(usuarioId),
+                visible: mascotaVisible,
+                derecha: derecha,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Espacio extra al final del contenido cuando la mascota está visible.
+  static const double _espacioMascota = 56;
+
+  final _barraKey = GlobalKey();
+  double _altoBarra = 72;
+
+  void _medirBarra() {
+    final alto = _barraKey.currentContext?.size?.height;
+    if (alto != null && alto != _altoBarra && mounted) {
+      setState(() => _altoBarra = alto);
+    }
   }
 }
 

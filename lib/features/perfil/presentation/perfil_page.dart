@@ -9,6 +9,8 @@ import '../../../core/theme/tokens/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../shared/presentation/empleado_header.dart';
+import '../../../shared/presentation/mascota/mascota_avatar.dart';
+import '../../../shared/presentation/mascota/mascota_interactiva.dart';
 import '../../asistencias/domain/asistencia.dart';
 import '../../asistencias/presentation/asistencias_providers.dart';
 import '../../asistencias/presentation/widgets/tramos_del_dia.dart';
@@ -80,21 +82,15 @@ class _Encabezado extends ConsumerWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.only(top: AppSpacing.xs),
+      // Espacio para lo que dice la mascota encima de su cara.
+      padding: const EdgeInsets.only(top: AppSpacing.xl + AppSpacing.lg),
       child: Column(
         children: [
-          Container(
-            width: 80,
-            height: 80,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: colors.primaryContainer,
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              usuario.iniciales,
-              style: context.text.headlineMedium?.copyWith(color: Colors.white),
-            ),
+          // Tu mascota: la misma cara que te avisa en el resto de la app.
+          // Viva: respira, saluda y reacciona al tocarla.
+          MascotaInteractiva(
+            semilla: semillaMascota(usuario.id),
+            nombre: usuario.nombre.trim().split(' ').first,
           ),
           const SizedBox(height: AppSpacing.md),
           Text(

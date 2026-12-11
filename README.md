@@ -135,6 +135,124 @@ actualizar".
    solos). Si no, agrega su `GoRoute` en `app_router.dart` y la ruta en
    `app_routes.dart`.
 
+## Notificaciones, avisos y mascota
+
+La app avisa por dos canales que comparten la misma idea de "evento":
+
+| Canal | Qué es | Dónde vive |
+|---|---|---|
+| **Notificaciones del teléfono** | Recordatorios locales programados y cambios de estado de vacaciones | `core/notifications/`, `features/perfil/presentation/recordatorios_sync.dart` |
+| **Mascota + bandeja de avisos** | La mascota de KAIS habla con una nube; tocar la cara abre la bandeja | `features/avisos/`, `shared/domain/avisos/`, `shared/presentation/mascota/`, `app/avisos/` |
+
+### Notificaciones del teléfono
+
+- **Recordatorios** (Perfil → Recordatorios), programados con
+  `flutter_local_notifications` cada semana de lunes a viernes:
+  - *Entrada*: 5 min antes del primer tramo del horario
+    (`avisoEntradaAntes`).
+  - *Almuerzo*: al inicio de la pausa entre tramos.
+  - Ids fijos: entrada `1000 + día`, almuerzo `1100 + día`,
+    vacaciones `20000 + id`.
+- **Estado de vacaciones**: al abrir la app o volver a ella se recargan las
+  solicitudes y se avisa si alguna cambió de estado (p. ej. PENDIENTE →
+  APROBADA). Los estados conocidos se guardan por usuario
+  (`vacaciones-estados-conocidos-<id>`). **No hay push**: si la app no se
+  abre, este aviso no llega.
+- **Funcionan con la app cerrada y tras reiniciar** el teléfono (receptor de
+  arranque del plugin en `AndroidManifest.xml`).
+- **Permisos Android**:
+  - `POST_NOTIFICATIONS`: lo declara el plugin; se pide al activar un
+    recordatorio.
+  - En nuestro `AndroidManifest.xml`:
+  - `SCHEDULE_EXACT_ALARM`: "Alarmas y recordatorios". Sin él, Android
+    entrega con hasta ~1 h de retraso. Al activar entrada o almuerzo la app
+    ofrece concederlo, y Perfil muestra un aviso si falta. Al concederlo se
+    reprograman solos (`avisosExactosProvider`).
+  - `RECEIVE_BOOT_COMPLETED`: reprogramar tras reiniciar.
+- **Probar**:
+  - Activa un recordatorio y revisa `adb shell dumpsys alarm` (busca
+    `com.kais.man_power_app`). Con permiso exacto aparece `window=0`.
+  - En pruebas automáticas se usa `SilentLocalNotifications` o un fake que
+    implementa `LocalNotifications`.
+
+### Mascota y bandeja de avisos
+
+- **Cómo se comporta:**
+  - Flota sobre la pestaña Perfil en Inicio, Vacaciones y Asistencias.
+  - Se oculta en Perfil y con el teclado abierto.
+  - Cuando hay un aviso nuevo, cambia de expresión y lo dice en una nube
+    durante 5 s. Con navegación accesible, la nube se queda hasta cerrarla.
+  - Habla **una vez por visita** y **una vez por evento**. Una visita es abrir
+    la app o volver tras 15 min o más en segundo plano.
+  - Si la frase no cabe completa, no habla y queda el contador.
+  - Tocar la nube abre ese aviso; tocar la cara abre la **bandeja**.
+- **La cara** sale de [Blobatar](https://blobatar.dev) (MIT, local, sin red).
+  Es la misma para cada usuario (`semillaMascota(usuario.id)`) y también
+  reemplaza las iniciales en Perfil. Solo
+  `shared/presentation/mascota/mascota_avatar.dart` importa Blobatar:
+  cambiar de librería es cambiar ese archivo.
+- **Forma:** se dibuja sin fondo, como un cuadrado muy redondeado, igual para
+  todos. El color, los ojos y la inclinación cambian según la persona.
+- **En Perfil** (`MascotaInteractiva`):
+  - Respira y parpadea.
+  - Saluda al entrar (`¡Hola, <nombre>!`).
+  - Cada toque cambia el gesto (guiño, sorprendida, feliz, tímida,
+    pensativa) con un rebote, una vibración corta y una frase.
+  - Una pulsación larga le da cariño.
+- **Prototipo con avisos simulados:**
+
+  ```powershell
+  flutter run --dart-define-from-file=.env --dart-define=AVISOS_DEMO=true
+  ```
+
+  Sin esa bandera no se muestra ningún aviso simulado.
+
+**Contrato** (`shared/domain/avisos/`):
+
+- `Aviso`:
+  - Identidad `fuente:evento:revision`.
+  - Prioridad y tono: `NivelAviso` y `TonoAviso`.
+  - Textos: `frase` (nube), `titulo` y `resumen` (bandeja).
+  - Vigencia (`vence`), `puedeHablar` y `accion`.
+- `AccionAviso` es `sealed` (`AbrirSolicitud`, `VerActualizacion`): el
+  `switch` de `app/avisos/ejecutar_accion_aviso.dart` es exhaustivo.
+- Las fuentes hablan en **tonos** (éxito, atención, información, problema).
+  Solo la mascota los traduce a expresiones.
+- Por cada aviso se guarda **hablado**, **leído** y **descartado**. Se
+  reinicia al cambiar de sesión.
+
+**Reglas de dependencias** (módulos nuevos):
+
+```
+app/avisos/          registra fuentes y acciones (conoce todo)
+  │ inyecta (avisosOverrides en bootstrap.dart)
+features/avisos/     bandeja + mascota flotante — NO importa app/ ni otras funciones
+features/<x>/        producen avisos usando solo el contrato de shared/
+shared/              contrato Aviso y MascotaAvatar — no importa features/
+```
+
+`test/arquitectura_test.dart` falla si un módulo nuevo rompe estas reglas.
+
+**Agregar un aviso nuevo**:
+
+1. En el módulo que lo origina, crea un
+   `Provider.autoDispose<List<Aviso>>` (p. ej.
+   `features/feriados/presentation/avisos_feriados.dart`). Usa un `evento`
+   estable, para que no se repita.
+2. Agrega el provider a `fuentesDeAvisos` en
+   `app/avisos/fuentes_de_avisos.dart` (una línea).
+3. Si necesita un destino nuevo, agrega una clase a `AccionAviso` y su caso
+   en `ejecutar_accion_aviso.dart`. El compilador avisa si falta.
+4. Pruébalo con un fake de la fuente: no hace falta tocar la mascota ni la
+   bandeja.
+
+**Próximas fases:**
+
+| Fase | Qué incluye |
+|---|---|
+| 1 | Guardar los estados por cuenta. Mover el detector de vacaciones a su módulo. Avisos de aprobada y no aprobada. Fila **Avisos** e interruptor **Mostrar mascota** en Perfil. |
+| 2 | Actualizaciones desde GitHub Releases (`version.json` con un APK por ABI, sha256 e instalador de Android). |
+
 ## API y `.env`
 
 | Endpoint | Uso en la app |
